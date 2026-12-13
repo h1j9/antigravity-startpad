@@ -14,6 +14,13 @@ const GATES = [
     fix: Buffer.from('c64008019090', 'hex'),
   },
   {
+    // 2.40.0 起，同一函数的栈空间变大，读取栈变量的指令由 1 字节偏移变成 4 字节偏移。
+    desc: 'hasValidAuth=true (x64, wide stack offset)',
+    original: new RegExp(`\\x80\\x78\\x08\\x00\\x74${ANY}\\x48\\x8b${ANY}\\x24${ANY}{4}\\x48\\x89${ANY}\\x60`, 'g'),
+    patched: new RegExp(`\\xc6\\x40\\x08\\x01\\x90\\x90\\x48\\x8b${ANY}\\x24${ANY}{4}\\x48\\x89${ANY}\\x60`, 'g'),
+    fix: Buffer.from('c64008019090', 'hex'),
+  },
+  {
     desc: 'hasValidAuth=true (arm64)',
     original: new RegExp(`\\x03\\x20\\x40\\x39${TBZ}${TOKEN_SETUP}`, 'g'),
     patched: new RegExp(`\\x23\\x00\\x80\\x52\\x03\\x20\\x00\\x39${TOKEN_SETUP}`, 'g'),

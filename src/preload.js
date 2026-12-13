@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('startpad', {
   chooseTarget: () => ipcRenderer.invoke('choose-target'),
   resetTarget: () => ipcRenderer.invoke('reset-target'),
   setConfig: config => ipcRenderer.invoke('set-config', config),
+  setMode: options => ipcRenderer.invoke('set-mode', options),
   autoDetectProxy: manualUrl => ipcRenderer.invoke('auto-detect-proxy', manualUrl),
   quitInstances: pids => ipcRenderer.invoke('quit-instances', pids),
   openExternal: url => ipcRenderer.invoke('open-external', url),

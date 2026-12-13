@@ -6,6 +6,8 @@ const DEFAULTS = {
   proxyUrl: '',
   autoRestore: true,
   autoLaunch: false,
+  injectProxy: true,
+  skipRegion: true,
   settingsVersion: 2,
 };
 

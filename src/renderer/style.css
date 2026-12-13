@@ -69,6 +69,18 @@ h1 { margin: 0; font-size: 28px; line-height: 1.25; letter-spacing: -.5px; }
 .flow-step.done > span { background: var(--success-soft); color: var(--success); }
 .flow-step.done strong { color: var(--success); }
 .flow-line { height: 1px; background: #e3e8ed; flex: 1; min-width: 12px; margin: 0 12px; }
+.mode-grid { grid-column: 1/-1; display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
+.mode-button { display: flex; align-items: center; gap: 14px; min-height: 78px; padding: 14px 18px; text-align: left; border-radius: 11px; border: 1.5px solid #d6dde5; background: #fbfcfd; color: var(--text); transition: border-color .15s ease, background .15s ease; }
+.mode-button:hover:not(:disabled) { border-color: #aab7c5; background: #f6f8fa; }
+.mode-button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.mode-icon { display: grid; place-items: center; flex: 0 0 auto; width: 40px; height: 40px; border-radius: 10px; background: #e6eaef; color: #7b8793; font-size: 18px; font-weight: 700; }
+.mode-button[aria-pressed="true"] .mode-icon { background: var(--accent); color: white; }
+.mode-text { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
+.mode-text strong { font-size: 15px; }
+.mode-text small { font-size: 12px; line-height: 1.45; color: var(--muted); }
+.mode-state { flex: 0 0 auto; padding: 5px 10px; border-radius: 999px; background: #eef1f4; color: var(--faint); font-size: 12px; font-weight: 700; white-space: nowrap; }
+.mode-button[aria-pressed="true"] .mode-state { background: white; color: var(--accent); }
+.flow-step.skipped { opacity: .4; }
 .status-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 13px; margin: 14px 0; }
 .status-card { min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 11px; padding: 16px 17px 14px; }
 .card-title { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; margin-bottom: 12px; }
@@ -128,5 +140,6 @@ h1 { margin: 0; font-size: 28px; line-height: 1.25; letter-spacing: -.5px; }
   .main { padding: 28px 24px 34px; }
   .launch-card { grid-template-columns: 1fr; }
   .launch-actions { justify-content: flex-start; }
+  .mode-grid { grid-template-columns: 1fr; }
   .flow-step small { display: none; }
 }

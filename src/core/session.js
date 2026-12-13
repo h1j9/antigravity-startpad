@@ -60,10 +60,10 @@ class LauncherSession extends EventEmitter {
     this.busy = true;
     this.lastError = null;
     let patchApplied = false;
+    const wantProxy = this.config.data.injectProxy !== false;
+    const wantPatch = this.config.data.skipRegion !== false;
     try {
       this.setPhase('checking');
-      const proxyUrl = String(this.config.data.proxyUrl || '').trim();
-      if (!proxyUrl) throw new Error('请先在“设置”中填写本地代理地址和端口');
       const target = this.resolveTarget();
       if (!target.found) throw new Error(target.error || '没有找到 Antigravity，请手动选择 Antigravity.exe');
       this.target = target;
@@ -73,27 +73,43 @@ class LauncherSession extends EventEmitter {
       if (running.length) {
         this.busy = false;
         this.setPhase('idle');
-        return { ok: false, needsQuit: true, running, error: '检测到未由本启动台注入代理的残留实例' };
+        return { ok: false, needsQuit: true, running, error: '检测到未由本启动台处理的残留实例' };
       }
 
-      this.log('info', `正在验证本地代理 ${proxyUrl}（不开 TUN）`);
-      const checked = await proxy.probe(proxyUrl);
-      if (!checked.ok) throw new Error(checked.error);
-      const endpoint = checked.result;
-      this.endpoint = proxy.redact(endpoint);
-      this.log(endpoint.modelOk ? 'success' : 'warning',
-        endpoint.modelOk
-          ? `代理握手通过：${this.endpoint}（${endpoint.kind}，${endpoint.rtt}ms）`
-          : `登录服务可通过，但模型服务握手失败：${endpoint.modelDetail}；仍将尝试启动`);
+      let endpoint = null;
+      if (wantProxy) {
+        const proxyUrl = String(this.config.data.proxyUrl || '').trim();
+        if (!proxyUrl) throw new Error('请先在“设置”中填写本地代理地址和端口，或在启动页关闭“注入代理”');
+        this.log('info', `正在验证本地代理 ${proxyUrl}（不开 TUN）`);
+        const checked = await proxy.probe(proxyUrl);
+        if (!checked.ok) throw new Error(checked.error);
+        endpoint = checked.result;
+        this.endpoint = proxy.redact(endpoint);
+        this.log(endpoint.modelOk ? 'success' : 'warning',
+          endpoint.modelOk
+            ? `代理握手通过：${this.endpoint}（${endpoint.kind}，${endpoint.rtt}ms）`
+            : `登录服务可通过，但模型服务握手失败：${endpoint.modelDetail}；仍将尝试启动`);
+      } else {
+        this.endpoint = null;
+        this.log('info', '“注入代理”已关闭：本次不注入代理');
+      }
 
-      this.setPhase('patching');
-      const patched = this.patcher.apply(target.languageServer);
-      patchApplied = true;
-      this.log('success', patched.detail);
+      if (wantPatch) {
+        this.setPhase('patching');
+        const patched = this.patcher.apply(target.languageServer);
+        patchApplied = true;
+        this.log('success', patched.detail);
+      } else {
+        this.log('info', '“跳过位置限制”已关闭：本次不修改客户端文件');
+      }
 
       this.setPhase('launching');
-      const environment = { ...process.env, ...proxy.buildEnv(endpoint) };
-      const args = [proxy.proxyArgument(endpoint), '--proxy-bypass-list=localhost;127.0.0.1;[::1]'];
+      const environment = wantProxy
+        ? { ...process.env, ...proxy.buildEnv(endpoint) }
+        : { ...process.env };
+      const args = wantProxy
+        ? [proxy.proxyArgument(endpoint), '--proxy-bypass-list=localhost;127.0.0.1;[::1]']
+        : [];
       const child = spawn(target.path, args, {
         env: environment,
         cwd: path.dirname(target.path),
@@ -115,9 +131,15 @@ class LauncherSession extends EventEmitter {
 
       this.emptyChecks = 0;
       this.setPhase('running');
-      this.log('success', '反重力已启动，代理仅注入这棵进程树；localhost 保持直连');
+      this.log('success', wantProxy && wantPatch
+        ? '反重力已启动，已跳过位置限制并注入代理；代理仅注入这棵进程树，localhost 保持直连'
+        : wantProxy
+          ? '反重力已启动，已注入代理；本次未修改客户端文件'
+          : wantPatch
+            ? '反重力已启动，已跳过位置限制；本次未注入代理'
+            : '反重力已按原样启动：未注入代理，也未修改客户端文件');
       this.startMonitor();
-      return { ok: true, pid: child.pid, endpoint: this.endpoint };
+      return { ok: true, pid: child.pid, endpoint: this.endpoint, injectedProxy: wantProxy, patched: wantPatch };
     } catch (error) {
       this.stopMonitor();
       if (patchApplied && this.target && this.target.languageServer) {
@@ -165,12 +187,17 @@ class LauncherSession extends EventEmitter {
     if (this.busy) return;
     this.busy = true;
     this.stopMonitor();
-    this.log('info', '检测到反重力已退出，进程级代理环境随之消失');
+    this.log('info', this.endpoint ? '检测到反重力已退出，进程级代理环境随之消失' : '检测到反重力已退出');
     try {
       if (this.config.data.autoRestore && this.target) {
-        this.setPhase('restoring');
-        const restored = this.patcher.restore(this.target.languageServer);
-        this.log('success', restored.detail);
+        const inspection = this.patcher.inspect(this.target.languageServer);
+        if (inspection.status === 'patched' || inspection.restorable) {
+          this.setPhase('restoring');
+          const restored = this.patcher.restore(this.target.languageServer);
+          this.log('success', restored.detail);
+        } else {
+          this.log('info', '客户端文件是原版，无需恢复');
+        }
       } else {
         this.log('warning', '按设置保留文件补丁；代理环境仍已随进程退出');
       }

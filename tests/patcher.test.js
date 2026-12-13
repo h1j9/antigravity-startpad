@@ -153,3 +153,45 @@ test('未知版本不会被修改', () => {
     assert.deepEqual(fs.readFileSync(target), unknown);
   } finally { cleanup(root); }
 });
+
+// 下面两段字节取自真实客户端，包含补丁位置前后的指令。
+// 旧版取自 2.39 及更早版本的原版备份；新版取自 2.40.0，它的栈变量改用 4 字节偏移。
+const OLD_REAL = Buffer.from('4885db7544' + '80780800743e' + '488b542478' + '48895060' + '488b942480000000' + '48895068' + '833dcaccc909007507' + '488b742470', 'hex');
+const NEW_REAL = Buffer.from('756a488b5c24384885db7407488b442440eb52488b442440' + '807808007447' + '488b94249000000048895060488b94249800000048895068833d6b46250b00750a' + '488bb42488000000eb18488b5058', 'hex');
+
+test('2.40.0 的真实字节能补丁、识别并保持文件长度', () => {
+  const resolved = resolveGate(NEW_REAL);
+  assert.equal(resolved.status, 'unpatched');
+  assert.match(resolved.gate.desc, /wide stack offset/);
+  const patched = applyGate(NEW_REAL).data;
+  assert.equal(patched.length, NEW_REAL.length);
+  assert.equal(resolveGate(patched).status, 'patched');
+  assert.match(resolveGate(patched).gate.desc, /wide stack offset/);
+  const expected = Buffer.from(NEW_REAL.toString('hex').replace('807808007447', 'c64008019090'), 'hex');
+  assert.deepEqual(patched, expected);
+});
+
+test('新旧特征各认各的，不会互相误认', () => {
+  assert.match(resolveGate(OLD_REAL).gate.desc, /x64\)/);
+  assert.match(resolveGate(applyGate(OLD_REAL).data).gate.desc, /x64\)/);
+  assert.match(resolveGate(NEW_REAL).gate.desc, /wide stack offset/);
+  assert.match(resolveGate(applyGate(NEW_REAL).data).gate.desc, /wide stack offset/);
+});
+
+test('新版特征重复时同样拒绝猜测', () => {
+  assert.throws(() => resolveGate(Buffer.concat([NEW_REAL, NEW_REAL])), /不是唯一/);
+});
+
+test('2.40.0 的真实字节可以完整备份、补丁、再恢复', () => {
+  const { root, target, data } = workspace();
+  try {
+    fs.writeFileSync(target, NEW_REAL);
+    const patcher = new Patcher(data);
+    assert.equal(patcher.apply(target).already, false);
+    assert.equal(getStatus(target), 'patched');
+    assert.equal(patcher.inspect(target).restorable, true);
+    patcher.restore(target);
+    assert.deepEqual(fs.readFileSync(target), NEW_REAL);
+    assert.equal(getStatus(target), 'unpatched');
+  } finally { cleanup(root); }
+});

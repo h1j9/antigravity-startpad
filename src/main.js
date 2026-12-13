@@ -150,7 +150,8 @@ async function probe() {
   let checked = null;
   let autoDetected = false;
   let discoveryError = null;
-  if (!proxyUrl) {
+  const wantProxy = config.data.injectProxy !== false;
+  if (wantProxy && !proxyUrl) {
     const discovered = await ensureProxyConfigured();
     autoDetected = discovered.autoDetected;
     if (discovered.ok && discovered.best) {
@@ -161,11 +162,15 @@ async function probe() {
       discoveryError = discovered.error || null;
     }
   }
-  if (proxyUrl && !checked) checked = await proxy.probe(proxyUrl);
+  if (wantProxy && proxyUrl && !checked) checked = await proxy.probe(proxyUrl);
   return {
     target,
     inspection,
     proxyUrl,
+    options: {
+      injectProxy: config.data.injectProxy !== false,
+      skipRegion: config.data.skipRegion !== false,
+    },
     running: target.found ? session.runningFor(target) : [],
     proxy: checked ? {
       ok: checked.ok,
@@ -203,8 +208,10 @@ ipcMain.handle('boot', () => ({
 }));
 ipcMain.handle('probe', probe);
 ipcMain.handle('launch', async () => {
-  const ready = await ensureProxyConfigured();
-  if (!ready.ok) return { ok: false, error: ready.error };
+  if (config.data.injectProxy !== false) {
+    const ready = await ensureProxyConfigured();
+    if (!ready.ok) return { ok: false, error: ready.error };
+  }
   const result = await session.start();
   emit('probe-refresh', {});
   return result;
@@ -255,8 +262,18 @@ ipcMain.handle('set-config', (event, incoming) => {
   }
   if (typeof incoming.autoRestore === 'boolean') update.autoRestore = incoming.autoRestore;
   if (typeof incoming.autoLaunch === 'boolean') update.autoLaunch = incoming.autoLaunch;
+  if (typeof incoming.injectProxy === 'boolean') update.injectProxy = incoming.injectProxy;
+  if (typeof incoming.skipRegion === 'boolean') update.skipRegion = incoming.skipRegion;
   config.set(update);
   log('success', '设置已保存');
+  return { ok: true, config: config.data };
+});
+// 启动页的两个开关各自独立保存；切换时不写入运行记录，避免刷屏。
+ipcMain.handle('set-mode', (event, incoming) => {
+  const update = {};
+  if (typeof incoming.injectProxy === 'boolean') update.injectProxy = incoming.injectProxy;
+  if (typeof incoming.skipRegion === 'boolean') update.skipRegion = incoming.skipRegion;
+  config.set(update);
   return { ok: true, config: config.data };
 });
 ipcMain.handle('quit-instances', (event, pids) => {
@@ -301,11 +318,13 @@ if (!app.requestSingleInstanceLock()) {
     setTimeout(async () => {
       if (autoStarted || allowQuit || quitInProgress || !config.data.autoLaunch || process.env.AG_STARTPAD_NO_AUTO === '1') return;
       autoStarted = true;
-      const ready = await ensureProxyConfigured();
-      if (!ready.ok) {
-        log('warning', ready.error);
-        emit('probe-refresh', {});
-        return;
+      if (config.data.injectProxy !== false) {
+        const ready = await ensureProxyConfigured();
+        if (!ready.ok) {
+          log('warning', ready.error);
+          emit('probe-refresh', {});
+          return;
+        }
       }
       const result = await session.start();
       if (result.needsQuit) log('warning', '自动启动已暂停：请先处理正在运行的反重力残留实例');
