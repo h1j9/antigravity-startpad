@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Release</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">x64</Platform>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>AntigravityStartpad.Tests</RootNamespace>
+    <AssemblyName>StartpadTests</AssemblyName>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+    <PlatformTarget>x64</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <OutputPath>..\obj\tests\</OutputPath>
+    <IntermediateOutputPath>..\obj\tests-int\</IntermediateOutputPath>
+    <WarningLevel>4</WarningLevel>
+    <Optimize>false</Optimize>
+    <FrameworkPathOverride>$(WINDIR)\Microsoft.NET\Framework64\v4.0.30319</FrameworkPathOverride>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Web.Extensions" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\src\Core\NativeMethods.cs" />
+    <Compile Include="..\src\Core\Config.cs" />
+    <Compile Include="..\src\Core\Detect.cs" />
+    <Compile Include="..\src\Core\LaunchArgs.cs" />
+    <Compile Include="..\src\Core\Patcher.cs" />
+    <Compile Include="..\src\Core\Processes.cs" />
+    <Compile Include="..\src\Core\Proxy.cs" />
+    <Compile Include="..\src\Core\LauncherSession.cs" />
+    <Compile Include="Program.cs" />
+  </ItemGroup>
+
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+</Project>
