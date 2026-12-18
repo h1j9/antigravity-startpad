@@ -1,27 +1,45 @@
 # 反重力启动台（Windows x64）
 
-面向 **Antigravity 桌面版**的轻量原生整合启动器：启动客户端时按需应用地区适配补丁，并将客户端进程接入你已有的本地代理；客户端退出后自动恢复原版文件。
+面向 **Antigravity 桌面版**的极致轻量原生整合启动器：启动客户端时按需应用地区适配补丁，并将客户端进程接入你已有的本地代理；客户端退出后自动恢复原版文件。
 
-[下载 v2.0.0（单文件 308 KB，免安装）](https://github.com/h1j9/antigravity-startpad/releases/tag/v2.0.0)
+[下载 v2.1.0（单文件 237 KB，免安装）](https://github.com/h1j9/antigravity-startpad/releases/tag/v2.1.0)
 
-> **v2.0.0 架构重写**：底层从 Electron 全面重写为 **C# + WPF（基于 Windows 10/11 系统自带 .NET Framework 4.8）**，体积极速缩小至约 308 KB（原版约 78 MB），严格单进程运行、无 Chromium/WebView2 子进程，界面精简为紧凑单页窗口，并完整保留 v1.x 的全部功能与数据目录兼容性（旧版 Electron 源码保存在 [`v1-electron`](https://github.com/h1j9/antigravity-startpad/tree/v1-electron) 分支）。
+> **v2.x 原生重写**：底层从 Electron 全面重写为 **C# + WPF（基于 Windows 10/11 系统自带 .NET Framework 4.8）**，体积极速缩小至约 **237 KB**（原 Electron 版约 78 MB），严格单进程运行、无 Chromium/WebView2 子进程，并完整兼容 v1.x 配置与原版备份目录（旧版 Electron 源码保存在 [`v1-electron`](https://github.com/h1j9/antigravity-startpad/tree/v1-electron) 分支）。
 
 > 启动台不是代理软件，也不提供代理节点、Google 账号或订阅。你需要自行准备能够正常联网的代理软件，并知道它提供的本地代理地址和端口。
 
-## v2.0.0 有哪些变化
+## 特别致谢（原项目与灵感来源）
 
-- **极致轻量单文件**：从约 78 MB 缩减到约 308 KB，图标内嵌、无外部 DLL，Win10/Win11 双击即用，免装运行库。
-- **严格单进程、无后台命令行闪动**：进程监测、残留进程树清理、系统代理读取全部直调 Windows 原生 API，不再每 2 秒拉起 `tasklist.exe` 或 `reg.exe`。
-- **256 KB 流式补丁与哈希校验**：扫描和修改 200+ MB 的 `language_server.exe` 时不再整文件读入内存，大幅降低峰值内存波动。
-- **紧凑单页界面**：去掉左侧边栏，采用顶部「启动 / 设置 / 说明」胶囊切换，常用操作一屏直达。
-- **新增附加启动参数**：设置页灰色只读区展示默认代理参数，下方输入框可追加自定义启动参数（如 Obsidian Prism 所需的 `--remote-debugging-port=0`）。
-- **无缝继承 v1.x 配置与备份**：继续使用 `%APPDATA%\antigravity-startpad`，从 v1.0.x 升级无需重新配置。
+本项目并非凭空而来，核心能力与视觉风格均源自以下优秀的开源项目，特此向所有原作者与社区贡献者致以诚挚感谢：
+
+- **[FTZ-OPUS / antigravity-macos-patcher](https://github.com/FTZ-OPUS/antigravity-macos-patcher)**（GPL-3.0）及其上游 **[AvenCores / open-antigravity-patcher](https://github.com/AvenCores/open-antigravity-patcher)**（GPL-3.0）
+  感谢其提供的 Antigravity 桌面版补丁特征研究、原版备份与安全恢复思路。
+- **[Ikaros-521 / antigravity-launcher](https://github.com/Ikaros-521/antigravity-launcher)**（MIT）
+  感谢其提供的进程级代理环境变量注入、Chromium 启动参数以及真实 HTTP CONNECT / SOCKS5 握手检测思路。
+- **[RMvdesi / obsidian-prism（黑曜棱镜）](https://github.com/RMvdesi/obsidian-prism)**（GPL-3.0）
+  感谢其惊艳的暗色黑曜石光学美学设计——v2.1.0 的暗色一体化标题栏、Gemini 四色流光灯带、暗色熏黑玻璃棱镜开关与底部氛围极光点阵均受其启发并以原生 WPF 重新实现。
+
+## v2.1.0 更新亮点
+
+- **精简紧凑单页布局（500×432）**：
+  - 移除重复状态提示与冗余流程图，将开关与实时状态合二为一（注入代理 / 跳过位置限制），下方单行完整展示客户端路径；
+  - 「恢复原版」仅在文件确实处于补丁或异常态时出现；运行中主按钮切换为「缩到托盘继续监测」；
+  - 底部「运行记录」默认折叠为单行摘要，点击展开查看完整日志，遇错自动展开。
+- **Obsidian Prism 风格暗色光学美化**：
+  - 原生 Win11 暗色一体化标题栏 + 圆角边框；
+  - 主启动卡片外圈 **Gemini 四色流光灯带**（预渲染冻结环形渐变 + 显卡平滑旋转，最小化/缩到托盘自动暂停动画，后台零占用）与鼠标边缘追光高光；
+  - 暗色熏黑玻璃 + 细彩色棱镜描边开关、底部双色氛围极光与细微点阵背景；
+  - 更换四色星多分辨率应用图标，单文件成品进一步缩减至 **237 KB**。
+- **v2.0 底层原生优势延续**：
+  - 严格单进程，进程监测、清理残留进程树、读取系统代理直调 Windows 原生 API，不再周期性拉起 `tasklist.exe` / `reg.exe`；
+  - 256 KB 分块流式扫描与 SHA-256 校验，不再把 200+ MB 的 `language_server.exe` 整文件读入内存；
+  - 支持设置页附加启动参数（灰色只读默认代理参数 + 手填追加参数，如 `--remote-debugging-port=0`）。
 
 ## 这个软件解决什么问题
 
 ### 1. 客户端登录不跳转、地区适配异常
 
-在启动前处理 `resources/bin/language_server.exe`（已适配 Antigravity 2.40.0 并保留旧版特征）。启动台会先保存原版备份并校验 SHA-256，退出后再从备份恢复，避免每次手动寻找文件、打补丁和还原。
+在启动前处理 `resources/bin/language_server.exe`（已适配 Antigravity 2.40.0 并保留旧版特征）。启动台会先流式保存原版备份并校验 SHA-256，退出后再从备份恢复，避免每次手动寻找文件、打补丁和还原。
 
 ### 2. 想让 Antigravity 使用代理，但不想开启 TUN 或修改系统代理
 
@@ -29,7 +47,7 @@
 
 ### 3. 补丁、代理启动与恢复流程分散
 
-统一完成客户端定位、代理真实握手检查、原版备份、补丁、启动、进程监测和退出恢复，并在单页内提供清晰的状态与运行记录。
+统一完成客户端定位、代理真实握手检查、原版备份、补丁、启动、进程监测和退出恢复，并在紧凑单页内提供清晰状态与可折叠运行记录。
 
 ## 使用前需要准备什么
 
@@ -43,18 +61,18 @@
 ## 日常使用
 
 1. 打开你的代理软件，确认本地监听已启用。
-2. 双击运行 `Antigravity-Startpad-2.0.0-win-x64.exe`。代理地址留空时会自动探测并填入，也可以在顶部「设置」里点击“自动探测并填入”或手动修改。
-3. 在「启动」页按需开关两个独立选项：
+2. 双击运行 `Antigravity-Startpad-2.1.0-win-x64.exe`。代理地址留空时会自动探测并填入，也可在顶部「设置」中点击“自动探测并填入”或手动修改。
+3. 在「启动」页按需切换两个独立开关：
    - **注入代理**：只为本次启动的 Antigravity 进程接入本地代理。
    - **跳过位置限制**：启动前临时修改客户端，退出后自动恢复原版。
-   - 两个开关都关闭时，按钮会变为“按原样启动”，等同于直接打开 Antigravity。
-4. 点击“启动反重力”。运行中关闭启动台窗口会自动缩到系统托盘并回收内存，继续监测客户端退出。
+   - 两个开关都关闭时，按钮变为“按原样启动”，等同于直接打开 Antigravity。
+4. 点击“启动反重力”。运行中可点按钮或关闭窗口缩到系统托盘（同时自动暂停动画并回收内存），继续监测客户端退出。
 5. 正常关闭 Antigravity 后，启动台会等待主进程与 `language_server.exe` 全部退出，再自动从原版备份恢复并复核 SHA-256。
 
 ### 附加启动参数（设置页）
 
-- **灰色只读框**：根据「注入代理」开关和代理地址自动生成的默认代理参数，可选中复制但不可修改。
-- **下方输入框**：手填的附加参数，启动时追加在默认参数之后一起传给反重力（多个参数用空格分隔，值含空格时用英文双引号）。
+- **只读框**：根据「注入代理」开关和代理地址自动生成的默认代理参数，可选中复制但不可修改。
+- **下方输入框**：手填的附加参数，启动时追加在默认参数之后一起传给反重力（例如 Obsidian Prism 所需的 `--remote-debugging-port=0`；多个参数用空格分隔，值含空格时用英文双引号）。
 - 手填中若出现 `--proxy-server`、`--proxy-bypass-list` 或误贴的 `Antigravity.exe` 路径，会自动忽略并在运行记录里提示。
 
 ## 适用范围与安全边界
@@ -71,7 +89,7 @@
 无需安装 Visual Studio、Node.js、Rust 或 Go，Windows 10/11 自带的 MSBuild 即可直接编译：
 
 ```powershell
-# 仅编译成品（输出到 dist\Antigravity-Startpad-2.0.0-win-x64.exe）
+# 仅编译成品（输出到 dist\Antigravity-Startpad-2.1.0-win-x64.exe）
 .\build.ps1
 
 # 编译并运行全部 23 组自动化测试
@@ -85,9 +103,6 @@ $env:AG_STARTPAD_NO_AUTO = "1"
 .\dist\Antigravity-Startpad.exe
 ```
 
-## 来源与许可
+## 许可协议
 
-- https://github.com/FTZ-OPUS/antigravity-macos-patcher （GPL-3.0）
-- https://github.com/Ikaros-521/antigravity-launcher （MIT）
-
-整合版本整体按 **GPL-3.0** 发布，详见 `LICENSE` 与 `THIRD_PARTY_NOTICES.md`。
+本项目整体按 **GNU GPL v3.0 (GPL-3.0-only)** 发布，各原项目详细归属、版权声明与许可条款见 [`LICENSE`](LICENSE) 与 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。

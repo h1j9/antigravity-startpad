@@ -9,8 +9,10 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using AntigravityStartpad.Core;
@@ -21,7 +23,9 @@ namespace AntigravityStartpad.UI
 {
     public partial class MainWindow : Window
     {
-        private const string AppVersion = "2.0.0";
+        private const string AppVersion = "2.1.0";
+        private const double CollapsedWindowHeight = 432;
+        private const double LogDrawerExpandDelta = 148;
 
         private readonly string _userDataDir;
         private readonly AppConfig _config;
@@ -32,6 +36,11 @@ namespace AntigravityStartpad.UI
         private Drawing.Icon _embeddedIcon;
         private DispatcherTimer _refreshTimer;
         private DispatcherTimer _savedFeedbackTimer;
+
+        // Prism animations (auto-paused when hidden/minimized for 0% tray CPU)
+        private RotateTransform _rimRotate;
+        private RotateTransform _bloomRotate;
+        private bool _prismRunning;
 
         private SessionSnapshot _sessionState;
         private ProbeSnapshot _latestProbe;
@@ -44,6 +53,7 @@ namespace AntigravityStartpad.UI
         private bool _proxyInputDirty;
         private bool _extraArgsDirty;
         private bool _suppressInputDirty;
+        private bool _logsExpanded;
         private int _logCount;
 
         private sealed class ProbeSnapshot
@@ -79,9 +89,12 @@ namespace AntigravityStartpad.UI
         {
             InitializeComponent();
 
-            _userDataDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "antigravity-startpad");
+            string customDataDir = Environment.GetEnvironmentVariable("AG_STARTPAD_DATA_DIR");
+            _userDataDir = !string.IsNullOrWhiteSpace(customDataDir)
+                ? customDataDir
+                : Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "antigravity-startpad");
             Directory.CreateDirectory(_userDataDir);
 
             _config = new AppConfig(_userDataDir);
@@ -108,11 +121,94 @@ namespace AntigravityStartpad.UI
             };
 
             LoadEmbeddedIcon();
+            InitializePrismVisuals();
             InitializeTrayIcon();
             InitializeFormFromConfig();
 
+            SourceInitialized += MainWindow_SourceInitialized;
             Loaded += MainWindow_Loaded;
             Closing += MainWindow_Closing;
+            IsVisibleChanged += delegate { SyncPrismAnimationState(); };
+            StateChanged += delegate { SyncPrismAnimationState(); };
+        }
+
+        private void MainWindow_SourceInitialized(object sender, EventArgs e)
+        {
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            NativeMethods.ApplyDarkWindowChrome(hwnd);
+        }
+
+        private void InitializePrismVisuals()
+        {
+            // 1. Pre-rendered Gemini 4-color conic gradient rotated smoothly on GPU
+            HeroRimBorder.BorderBrush = PrismEffects.CreateRotatingGeminiBrush(0, out _rimRotate);
+            HeroRimBloom.BorderBrush = PrismEffects.CreateRotatingGeminiBrush(0, out _bloomRotate);
+
+            // 2. Subtle dotted atmospheric overlay in the lower aura
+            AmbientDotsRect.Fill = PrismEffects.CreateSubtleDotMatrixBrush();
+
+            StartPrismAnimations();
+        }
+
+        private void StartPrismAnimations()
+        {
+            if (_prismRunning || _rimRotate == null || _bloomRotate == null) return;
+            var anim1 = PrismEffects.CreateOrbitAnimation(7.5);
+            var anim2 = PrismEffects.CreateOrbitAnimation(7.5);
+            _rimRotate.BeginAnimation(RotateTransform.AngleProperty, anim1);
+            _bloomRotate.BeginAnimation(RotateTransform.AngleProperty, anim2);
+            _prismRunning = true;
+        }
+
+        private void StopPrismAnimations()
+        {
+            if (!_prismRunning || _rimRotate == null || _bloomRotate == null) return;
+            _rimRotate.BeginAnimation(RotateTransform.AngleProperty, null);
+            _bloomRotate.BeginAnimation(RotateTransform.AngleProperty, null);
+            _prismRunning = false;
+        }
+
+        private void SyncPrismAnimationState()
+        {
+            bool shouldAnimate = IsVisible && WindowState != WindowState.Minimized;
+            if (shouldAnimate) StartPrismAnimations();
+            else StopPrismAnimations();
+        }
+
+        private void Card_MouseMove(object sender, MouseEventArgs e)
+        {
+            var container = sender as FrameworkElement;
+            if (container == null || container.ActualWidth <= 0 || container.ActualHeight <= 0) return;
+
+            Border targetRim = (container == HeroPrismContainer) ? HeroMouseRim : OptionsMouseRim;
+            Point pos = e.GetPosition(container);
+            double rx = Math.Max(0, Math.Min(1, pos.X / container.ActualWidth));
+            double ry = Math.Max(0, Math.Min(1, pos.Y / container.ActualHeight));
+
+            var brush = targetRim.BorderBrush as RadialGradientBrush;
+            if (brush == null)
+            {
+                brush = new RadialGradientBrush
+                {
+                    RadiusX = 0.42,
+                    RadiusY = 0.72
+                };
+                brush.GradientStops.Add(new GradientStop(Color.FromArgb(180, 0xFF, 0xFF, 0xFF), 0.0));
+                brush.GradientStops.Add(new GradientStop(Color.FromArgb(145, 0x42, 0x85, 0xF4), 0.28));
+                brush.GradientStops.Add(new GradientStop(Color.FromArgb(95, 0x9B, 0x72, 0xCB), 0.58));
+                brush.GradientStops.Add(new GradientStop(Color.FromArgb(0, 0x42, 0x85, 0xF4), 1.0));
+                targetRim.BorderBrush = brush;
+            }
+            brush.Center = new Point(rx, ry);
+            brush.GradientOrigin = new Point(rx, ry);
+            targetRim.Opacity = (container == HeroPrismContainer) ? 0.55 : 0.85;
+        }
+
+        private void Card_MouseLeave(object sender, MouseEventArgs e)
+        {
+            var container = sender as FrameworkElement;
+            Border targetRim = (container == HeroPrismContainer) ? HeroMouseRim : OptionsMouseRim;
+            targetRim.Opacity = 0;
         }
 
         private void LoadEmbeddedIcon()
@@ -130,8 +226,18 @@ namespace AntigravityStartpad.UI
                         _embeddedIcon = new Drawing.Icon(ms);
 
                         ms.Position = 0;
-                        var frame = BitmapFrame.Create(ms, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
-                        this.Icon = frame;
+                        var decoder = BitmapDecoder.Create(ms, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                        BitmapFrame bestFrame = decoder.Frames[0];
+                        for (int i = 1; i < decoder.Frames.Count; i++)
+                        {
+                            if (decoder.Frames[i].PixelWidth > bestFrame.PixelWidth)
+                            {
+                                bestFrame = decoder.Frames[i];
+                            }
+                        }
+                        this.Icon = bestFrame;
+                        BrandGeminiIcon.Source = bestFrame;
+                        AboutGeminiIcon.Source = bestFrame;
                         ms.Dispose();
                     }
                 }
@@ -167,15 +273,17 @@ namespace AntigravityStartpad.UI
 
         private void InitializeFormFromConfig()
         {
-            VersionLabelText.Text = string.Format("反重力启动台 v{0} · Windows x64 原生单进程版", AppVersion);
+            VersionLabelText.Text = string.Format("反重力启动台 v{0} · Obsidian Prism UI", AppVersion);
             _suppressInputDirty = true;
             ProxyInputBox.Text = _config.Data.proxyUrl ?? string.Empty;
             ExtraArgsInputBox.Text = _config.Data.extraArgs ?? string.Empty;
             AutoLaunchCheckBox.IsChecked = _config.Data.autoLaunch;
             AutoRestoreCheckBox.IsChecked = _config.Data.autoRestore;
+            InjectProxyToggle.IsChecked = _config.Data.injectProxy;
+            SkipRegionToggle.IsChecked = _config.Data.skipRegion;
             _suppressInputDirty = false;
 
-            RenderOptions();
+            RenderOptionsVisual();
             RenderLaunchArgs(LaunchArgs.BuildPreview(_config.Data.injectProxy, _config.Data.proxyUrl, _config.Data.extraArgs));
             UpdateSessionUi(_sessionState);
         }
@@ -226,6 +334,7 @@ namespace AntigravityStartpad.UI
                 WindowState = WindowState.Normal;
             }
             Activate();
+            SyncPrismAnimationState();
             try
             {
                 IntPtr hwnd = new WindowInteropHelper(this).Handle;
@@ -241,6 +350,13 @@ namespace AntigravityStartpad.UI
             }
         }
 
+        private void HideToTray()
+        {
+            StopPrismAnimations();
+            Hide();
+            NativeMethods.TrimWorkingSet();
+        }
+
         private void MainWindow_Closing(object sender, CancelEventArgs e)
         {
             if (_allowQuit)
@@ -253,9 +369,8 @@ namespace AntigravityStartpad.UI
             List<RunningProcessInfo> running = target.Found ? _session.RunningFor(target) : new List<RunningProcessInfo>();
             if (running.Count > 0)
             {
-                Hide();
-                AppendLog(new LogEntry { Level = "info", Message = "启动台已缩到托盘，会继续监测反重力并在退出后恢复补丁", Timestamp = DateTime.Now });
-                NativeMethods.TrimWorkingSet();
+                AppendLog(new LogEntry { Level = "info", Message = "启动台已缩到托盘，会继续监测反重力并在退出后处理还原", Timestamp = DateTime.Now });
+                HideToTray();
             }
             else
             {
@@ -279,8 +394,7 @@ namespace AntigravityStartpad.UI
                 {
                     if (!fromTray)
                     {
-                        Hide();
-                        NativeMethods.TrimWorkingSet();
+                        HideToTray();
                         return;
                     }
 
@@ -305,6 +419,7 @@ namespace AntigravityStartpad.UI
                 }
 
                 _allowQuit = true;
+                StopPrismAnimations();
                 CleanupTray();
                 _session.Dispose();
                 Application.Current.Shutdown(0);
@@ -423,7 +538,7 @@ namespace AntigravityStartpad.UI
         private async Task RefreshProbeAsync()
         {
             RefreshButton.IsEnabled = false;
-            ProxyStatusText.Text = "正在检查…";
+            SetBadge(ProxyStatusPill, ProxyStatusText, "检测中…", "neutral");
             try
             {
                 ProbeSnapshot data = await BuildProbeAsync();
@@ -509,11 +624,43 @@ namespace AntigravityStartpad.UI
             return snap;
         }
 
+        private void SetBadge(Border pill, TextBlock label, string text, string tone)
+        {
+            label.Text = text;
+            switch (tone)
+            {
+                case "success":
+                    pill.Background = (Brush)FindResource("SuccessSoftBrush");
+                    label.Foreground = (Brush)FindResource("SuccessBrush");
+                    break;
+                case "busy":
+                    pill.Background = (Brush)FindResource("AccentSoftBrush");
+                    label.Foreground = (Brush)FindResource("AccentBrush");
+                    break;
+                case "iris":
+                    pill.Background = (Brush)FindResource("IrisSoftBrush");
+                    label.Foreground = new SolidColorBrush(Color.FromRgb(0xC9, 0xAE, 0xFA));
+                    break;
+                case "warning":
+                    pill.Background = (Brush)FindResource("WarningSoftBrush");
+                    label.Foreground = (Brush)FindResource("WarningBrush");
+                    break;
+                case "error":
+                    pill.Background = (Brush)FindResource("DangerSoftBrush");
+                    label.Foreground = (Brush)FindResource("DangerBrush");
+                    break;
+                default:
+                    pill.Background = (Brush)FindResource("NeutralPillBg");
+                    label.Foreground = (Brush)FindResource("NeutralPillFg");
+                    break;
+            }
+        }
+
         private void RenderProbe(ProbeSnapshot data)
         {
             _latestProbe = data;
             RenderLaunchArgs(data.LaunchArgs);
-            RenderOptions();
+            RenderOptionsVisual();
 
             if (data.ProxyAutoDetected && !string.IsNullOrEmpty(data.ProxyUrl))
             {
@@ -530,71 +677,76 @@ namespace AntigravityStartpad.UI
                 }
             }
 
-            TargetStatusText.Text = data.Target.Found ? "已找到 Antigravity" : "未找到客户端";
-            TargetDetailText.Text = data.Target.Found ? data.Target.ExePath : (data.Target.Error ?? "请手动选择 Antigravity.exe");
-            TargetDetailText.ToolTip = data.Target.ExePath ?? string.Empty;
+            // Client row
+            TargetFoundDot.Fill = data.Target.Found
+                ? (Brush)FindResource("SuccessBrush")
+                : (Brush)FindResource("DangerBrush");
+            TargetDetailText.Text = data.Target.Found ? data.Target.ExePath : (data.Target.Error ?? "未找到客户端，请点右侧更改");
+            TargetDetailText.ToolTip = data.Target.ExePath ?? TargetDetailText.Text;
             SettingsTargetPathBox.Text = data.Target.ExePath ?? "未设置，使用自动查找";
 
+            // Patch row
             string status = data.Inspection.Status;
-            string patchTitle;
-            string patchDetail;
-            switch (status)
-            {
-                case "patched":
-                    patchTitle = "已打补丁";
-                    patchDetail = data.Inspection.Restorable ? "原版备份可用，退出后恢复" : "启动时会核验 .agybak 备份";
-                    break;
-                case "unpatched":
-                    patchTitle = "原版状态";
-                    patchDetail = "启动前自动备份并打补丁";
-                    break;
-                case "unknown":
-                    patchTitle = "版本无法识别";
-                    patchDetail = "不会修改无法识别的文件";
-                    break;
-                default:
-                    patchTitle = "等待客户端";
-                    patchDetail = "请先定位 Antigravity.exe";
-                    break;
-            }
-
             if (!data.SkipRegion)
             {
                 if (status == "patched")
                 {
-                    patchDetail = "已关闭补丁；当前文件为补丁态，可点恢复原版";
+                    SetBadge(PatchStatusPill, PatchStatusText, "已打补丁", "warning");
+                    PatchDetailText.Text = "当前文件处于补丁状态，可点上方「恢复原版」还原";
                 }
                 else
                 {
-                    patchTitle = "本次已关闭";
-                    patchDetail = "不修改客户端文件";
+                    SetBadge(PatchStatusPill, PatchStatusText, "已关闭", "neutral");
+                    PatchDetailText.Text = "本次不修改客户端文件";
                 }
             }
-            PatchStatusText.Text = patchTitle;
-            PatchDetailText.Text = patchDetail;
-            PatchDetailText.ToolTip = patchDetail;
+            else
+            {
+                switch (status)
+                {
+                    case "patched":
+                        SetBadge(PatchStatusPill, PatchStatusText, "已打补丁", "iris");
+                        PatchDetailText.Text = data.Inspection.Restorable ? "原版备份可用，退出后自动恢复" : "启动时会核验 .agybak 备份";
+                        break;
+                    case "unpatched":
+                        SetBadge(PatchStatusPill, PatchStatusText, "原版状态", "success");
+                        PatchDetailText.Text = "启动前流式备份并打补丁，退出还原";
+                        break;
+                    case "unknown":
+                        SetBadge(PatchStatusPill, PatchStatusText, "版本未知", "warning");
+                        PatchDetailText.Text = "特征不匹配，不会修改文件";
+                        break;
+                    default:
+                        SetBadge(PatchStatusPill, PatchStatusText, "等待客户端", "neutral");
+                        PatchDetailText.Text = "请先定位 Antigravity.exe";
+                        break;
+                }
+            }
+            PatchDetailText.ToolTip = PatchDetailText.Text;
 
+            // Proxy row
             if (!data.InjectProxy)
             {
-                ProxyStatusText.Text = "本次已关闭";
+                SetBadge(ProxyStatusPill, ProxyStatusText, "已关闭", "neutral");
                 ProxyDetailText.Text = "不注入代理，按当前网络直连";
                 ProxyDetailText.ToolTip = null;
             }
             else if (!data.ProxyConfigured)
             {
-                ProxyStatusText.Text = !string.IsNullOrEmpty(data.ProxyError) ? "未探测到代理" : "未配置代理";
-                ProxyDetailText.Text = !string.IsNullOrEmpty(data.ProxyError) ? data.ProxyError : "留空自动探测或设置页手填";
+                SetBadge(ProxyStatusPill, ProxyStatusText, !string.IsNullOrEmpty(data.ProxyError) ? "未探测到" : "未配置", "warning");
+                ProxyDetailText.Text = !string.IsNullOrEmpty(data.ProxyError) ? data.ProxyError : "留空自动探测，或在设置页手动填写";
                 ProxyDetailText.ToolTip = ProxyDetailText.Text;
             }
             else if (data.ProxyOk)
             {
-                ProxyStatusText.Text = "代理可用 · " + data.ProxyKind;
-                ProxyDetailText.Text = string.Format("{0} · {1}ms{2}", data.ProxyEndpoint, data.ProxyRtt ?? 0, data.ModelOk ? string.Empty : " · 模型握手失败");
+                string rttLabel = (data.ProxyRtt.HasValue && data.ProxyRtt.Value > 0) ? (data.ProxyRtt.Value + "ms") : "<1ms";
+                SetBadge(ProxyStatusPill, ProxyStatusText, string.Format("可用 · {0} · {1}", data.ProxyKind, rttLabel), data.ModelOk ? "success" : "warning");
+                ProxyDetailText.Text = data.ModelOk ? data.ProxyEndpoint : (data.ProxyEndpoint + "（模型握手失败）");
                 ProxyDetailText.ToolTip = !string.IsNullOrEmpty(data.ModelDetail) ? data.ModelDetail : data.ProxyEndpoint;
             }
             else
             {
-                ProxyStatusText.Text = "代理不可用";
+                SetBadge(ProxyStatusPill, ProxyStatusText, "不可用", "error");
                 ProxyDetailText.Text = !string.IsNullOrEmpty(data.ProxyError) ? data.ProxyError : data.ProxyEndpoint;
                 ProxyDetailText.ToolTip = ProxyDetailText.Text;
             }
@@ -602,38 +754,12 @@ namespace AntigravityStartpad.UI
             UpdateSessionUi(_sessionState);
         }
 
-        private void RenderOptions()
+        private void RenderOptionsVisual()
         {
-            ApplyModeCardStyle(_config.Data.injectProxy, InjectProxyCard, InjectProxyIconBg, InjectProxyIconFg, InjectProxyStateBg, InjectProxyStateText);
-            ApplyModeCardStyle(_config.Data.skipRegion, SkipRegionCard, SkipRegionIconBg, SkipRegionIconFg, SkipRegionStateBg, SkipRegionStateText);
-
-            Step0Panel.Opacity = _config.Data.injectProxy ? 1.0 : 0.38;
-            Step1Panel.Opacity = _config.Data.skipRegion ? 1.0 : 0.38;
-            Step3Panel.Opacity = _config.Data.skipRegion ? 1.0 : 0.38;
-        }
-
-        private void ApplyModeCardStyle(bool on, Border card, Border iconBg, TextBlock iconFg, Border stateBg, TextBlock stateText)
-        {
-            if (on)
-            {
-                card.Background = (Brush)FindResource("AccentSoftBrush");
-                card.BorderBrush = (Brush)FindResource("AccentBrush");
-                iconBg.Background = (Brush)FindResource("AccentBrush");
-                iconFg.Foreground = Brushes.White;
-                stateBg.Background = Brushes.White;
-                stateText.Foreground = (Brush)FindResource("AccentBrush");
-                stateText.Text = "已开启";
-            }
-            else
-            {
-                card.Background = new SolidColorBrush(Color.FromRgb(0xFB, 0xFC, 0xFD));
-                card.BorderBrush = new SolidColorBrush(Color.FromRgb(0xD6, 0xDD, 0xE5));
-                iconBg.Background = new SolidColorBrush(Color.FromRgb(0xE6, 0xEA, 0xEF));
-                iconFg.Foreground = new SolidColorBrush(Color.FromRgb(0x7B, 0x87, 0x93));
-                stateBg.Background = new SolidColorBrush(Color.FromRgb(0xEE, 0xF1, 0xF4));
-                stateText.Foreground = (Brush)FindResource("TextFaint");
-                stateText.Text = "已关闭";
-            }
+            _suppressInputDirty = true;
+            InjectProxyToggle.IsChecked = _config.Data.injectProxy;
+            SkipRegionToggle.IsChecked = _config.Data.skipRegion;
+            _suppressInputDirty = false;
         }
 
         private void RenderLaunchArgs(LaunchArgsPreview preview)
@@ -670,52 +796,67 @@ namespace AntigravityStartpad.UI
                 _sessionState = state;
             }
             string phase = _sessionState.Phase ?? "idle";
+            bool wantProxy = _config.Data.injectProxy;
+            bool wantPatch = _config.Data.skipRegion;
 
             string headline;
             string subline;
             string pillText;
             string tone;
+
             switch (phase)
             {
                 case "checking":
-                    headline = "正在检查环境";
-                    subline = "正在确认客户端、残留进程和本地代理。";
+                    headline = "正在检查环境…";
+                    subline = wantProxy ? "正在确认客户端、残留进程与本地代理握手。" : "正在确认客户端与残留进程。";
                     pillText = "检查中";
                     tone = "busy";
                     break;
                 case "patching":
-                    headline = "正在应用补丁";
-                    subline = "先保存并校验原版，再写入补丁。";
+                    headline = "正在应用地区补丁…";
+                    subline = "先流式备份原版与 SHA-256，再写入补丁。";
                     pillText = "补丁中";
-                    tone = "busy";
+                    tone = "iris";
                     break;
                 case "launching":
-                    headline = "正在启动反重力";
-                    subline = "正在按已开启的项目启动客户端。";
+                    headline = "正在启动反重力…";
+                    subline = "正在按已开启的项目拉起客户端进程。";
                     pillText = "启动中";
                     tone = "busy";
                     break;
                 case "running":
-                    headline = "反重力运行中";
-                    subline = "请正常使用；关闭反重力后会自动恢复原版。";
+                    headline = "反重力正在运行";
+                    subline = (wantProxy && wantPatch)
+                        ? "已注入进程级代理并应用补丁；退出客户端后自动恢复原版。"
+                        : wantProxy
+                            ? "已注入进程级代理（本次未修改客户端文件）。"
+                            : wantPatch
+                                ? "已应用地区补丁（未注入代理）；退出客户端后自动恢复原版。"
+                                : "已按原样运行，未注入代理也未修改任何文件。";
                     pillText = "运行中";
                     tone = "success";
                     break;
                 case "restoring":
-                    headline = "正在恢复原版";
-                    subline = "反重力已退出，正在从校验通过的备份恢复。";
+                    headline = "正在恢复原版…";
+                    subline = "反重力已退出，正在从校验通过的备份还原文件。";
                     pillText = "恢复中";
-                    tone = "busy";
+                    tone = "iris";
                     break;
                 case "error":
                     headline = "需要处理一个问题";
-                    subline = "请查看运行记录；备份不匹配时绝不会强行覆盖。";
+                    subline = "请查看下方提示或运行记录；备份不匹配时绝不强行覆盖。";
                     pillText = "注意";
                     tone = "error";
                     break;
                 default:
                     headline = "准备就绪";
-                    subline = "按已开启的项目启动；客户端退出后自动恢复。";
+                    subline = (wantProxy && wantPatch)
+                        ? "点击启动：注入本地代理 + 临时跳过位置限制（退出自动还原）。"
+                        : wantProxy
+                            ? "点击启动：仅为反重力注入本地代理，不修改任何文件。"
+                            : wantPatch
+                                ? "点击启动：仅应用临时位置补丁（不注入代理），退出自动还原。"
+                                : "两个开关都已关闭，将以原样直接启动 Antigravity。";
                     pillText = "待机";
                     tone = "neutral";
                     break;
@@ -723,85 +864,52 @@ namespace AntigravityStartpad.UI
 
             HeadlineText.Text = headline;
             SublineText.Text = subline;
-            PhasePillText.Text = pillText;
-            ApplyPhasePillTone(tone);
+            ApplyPhaseVisuals(pillText, tone);
 
             bool busy = phase == "checking" || phase == "patching" || phase == "launching" || phase == "restoring";
             bool running = phase == "running" || _sessionState.Running;
             bool locked = busy || running;
 
-            LaunchButton.IsEnabled = !locked;
-            bool bothOff = !_config.Data.injectProxy && !_config.Data.skipRegion;
-            LaunchLabel.Text = running ? "反重力运行中" : busy ? "正在处理…" : bothOff ? "按原样启动" : "启动反重力";
+            InjectProxyToggle.IsEnabled = !locked;
+            SkipRegionToggle.IsEnabled = !locked;
 
-            bool canRestore = !locked && _latestProbe != null &&
-                              (_latestProbe.Inspection.Status == "patched" || _latestProbe.Inspection.Status == "unknown");
-            RestoreButton.IsEnabled = canRestore;
-
-            InjectProxyButton.IsEnabled = !locked;
-            SkipRegionButton.IsEnabled = !locked;
-
-            int active = -1;
-            int done = -1;
-            if (phase == "checking") { active = 0; }
-            else if (phase == "patching") { active = 1; done = 0; }
-            else if (phase == "launching") { active = 2; done = 1; }
-            else if (phase == "running" || phase == "restoring") { active = 3; done = 2; }
-
-            UpdateStepVisual(0, active, done, Step0Circle, Step0Num, Step0Label);
-            UpdateStepVisual(1, active, done, Step1Circle, Step1Num, Step1Label);
-            UpdateStepVisual(2, active, done, Step2Circle, Step2Num, Step2Label);
-            UpdateStepVisual(3, active, done, Step3Circle, Step3Num, Step3Label);
-        }
-
-        private void ApplyPhasePillTone(string tone)
-        {
-            Brush bg;
-            Brush fg;
-            switch (tone)
+            // Main action button morphs cleanly between Launch / Busy / Hide-to-Tray (when running)
+            if (running)
             {
-                case "busy":
-                    bg = (Brush)FindResource("AccentSoftBrush");
-                    fg = (Brush)FindResource("AccentBrush");
-                    break;
-                case "success":
-                    bg = (Brush)FindResource("SuccessSoftBrush");
-                    fg = (Brush)FindResource("SuccessBrush");
-                    break;
-                case "error":
-                    bg = (Brush)FindResource("DangerSoftBrush");
-                    fg = (Brush)FindResource("DangerBrush");
-                    break;
-                default:
-                    bg = (Brush)FindResource("NeutralPillBg");
-                    fg = (Brush)FindResource("NeutralPillFg");
-                    break;
-            }
-            PhasePill.Background = bg;
-            PhaseDot.Fill = fg;
-            PhasePillText.Foreground = fg;
-        }
-
-        private void UpdateStepVisual(int index, int active, int done, Border circle, TextBlock num, TextBlock label)
-        {
-            if (index == active)
-            {
-                circle.Background = (Brush)FindResource("AccentBrush");
-                num.Foreground = Brushes.White;
-                label.Foreground = (Brush)FindResource("AccentBrush");
-            }
-            else if (index <= done)
-            {
-                circle.Background = (Brush)FindResource("SuccessSoftBrush");
-                num.Foreground = (Brush)FindResource("SuccessBrush");
-                label.Foreground = (Brush)FindResource("SuccessBrush");
+                LaunchButton.IsEnabled = true;
+                LaunchIcon.Text = "▾";
+                LaunchLabel.Text = "缩到托盘继续监测";
+                LaunchButton.Background = new LinearGradientBrush(
+                    Color.FromRgb(0x1E, 0x7A, 0x52),
+                    Color.FromRgb(0x16, 0x5C, 0x42),
+                    new Point(0, 0), new Point(1, 1));
+                LaunchButton.BorderBrush = new SolidColorBrush(Color.FromArgb(0x66, 0x4A, 0xDE, 0x80));
             }
             else
             {
-                circle.Background = new SolidColorBrush(Color.FromRgb(0xF0, 0xF2, 0xF5));
-                num.Foreground = new SolidColorBrush(Color.FromRgb(0x7B, 0x87, 0x93));
-                label.Foreground = new SolidColorBrush(Color.FromRgb(0x4F, 0x5C, 0x69));
+                LaunchButton.IsEnabled = !busy;
+                bool bothOff = !wantProxy && !wantPatch;
+                LaunchIcon.Text = busy ? "◌" : "▶";
+                LaunchLabel.Text = busy ? "正在处理…" : bothOff ? "按原样启动" : "启动反重力";
+                var grad = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
+                grad.GradientStops.Add(new GradientStop(Color.FromRgb(0x2D, 0x6B, 0xE4), 0.0));
+                grad.GradientStops.Add(new GradientStop(Color.FromRgb(0x4C, 0x63, 0xE6), 0.55));
+                grad.GradientStops.Add(new GradientStop(Color.FromRgb(0x6D, 0x5B, 0xE0), 1.0));
+                LaunchButton.Background = grad;
+                LaunchButton.BorderBrush = new SolidColorBrush(Color.FromArgb(0x52, 0xFF, 0xFF, 0xFF));
             }
+
+            // Only show secondary Restore button when file is actually patched/unknown and client isn't running
+            bool showRestore = !locked && _latestProbe != null &&
+                               (_latestProbe.Inspection.Status == "patched" || _latestProbe.Inspection.Status == "unknown");
+            RestoreButton.Visibility = showRestore ? Visibility.Visible : Visibility.Collapsed;
+            RestoreButton.IsEnabled = showRestore;
+        }
+
+        private void ApplyPhaseVisuals(string text, string tone)
+        {
+            SetBadge(HeroPhaseBadge, HeroPhaseText, text, tone);
+            HeroPhaseDot.Fill = HeroPhaseText.Foreground;
         }
 
         private void AppendLog(LogEntry entry)
@@ -832,12 +940,13 @@ namespace AntigravityStartpad.UI
                     break;
                 default:
                     levelLabel = "信息";
-                    levelBrush = (Brush)FindResource("TextMuted");
+                    levelBrush = (Brush)FindResource("AccentBrush");
                     break;
             }
 
-            var p = new Paragraph { Margin = new Thickness(0, 2, 0, 2), LineHeight = 18 };
-            p.Inlines.Add(new Run(entry.Timestamp.ToString("HH:mm:ss") + "  ")
+            string ts = entry.Timestamp.ToString("HH:mm:ss");
+            var p = new Paragraph { Margin = new Thickness(0, 2, 0, 2), LineHeight = 17 };
+            p.Inlines.Add(new Run(ts + "  ")
             {
                 Foreground = (Brush)FindResource("TextFaint"),
                 FontFamily = new FontFamily("Consolas, Segoe UI")
@@ -849,12 +958,53 @@ namespace AntigravityStartpad.UI
             });
             p.Inlines.Add(new Run(entry.Message ?? string.Empty)
             {
-                Foreground = new SolidColorBrush(Color.FromRgb(0x4C, 0x59, 0x66))
+                Foreground = (Brush)FindResource("TextSecondary")
             });
 
             doc.Blocks.Add(p);
             _logCount++;
             LogBox.ScrollToEnd();
+
+            // Update collapsed summary bar
+            LatestLogDot.Fill = levelBrush;
+            LatestLogSummary.Text = string.Format("{0}  {1}", ts, entry.Message ?? string.Empty);
+            LatestLogSummary.ToolTip = entry.Message;
+            UpdateLogToggleLabel();
+
+            // Auto-expand drawer on error so user never misses failure details
+            if (entry.Level == "error" && !_logsExpanded)
+            {
+                SetLogsExpanded(true);
+            }
+        }
+
+        private void UpdateLogToggleLabel()
+        {
+            string arrow = _logsExpanded ? "▴" : "▾";
+            LogToggleLabel.Text = _logCount > 0
+                ? string.Format("运行记录 ({0}) {1}", _logCount, arrow)
+                : ("运行记录 " + arrow);
+        }
+
+        private void SetLogsExpanded(bool expanded)
+        {
+            if (_logsExpanded == expanded) return;
+            _logsExpanded = expanded;
+            LogDrawerBody.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+            UpdateLogToggleLabel();
+
+            if (WindowState == WindowState.Normal)
+            {
+                double targetHeight = expanded
+                    ? Math.Max(ActualHeight, CollapsedWindowHeight + LogDrawerExpandDelta)
+                    : CollapsedWindowHeight;
+                double maxAllowed = SystemParameters.WorkArea.Height - 40;
+                Height = Math.Min(targetHeight, maxAllowed);
+            }
+            if (expanded)
+            {
+                LogBox.ScrollToEnd();
+            }
         }
 
         private void ShowNotice(string message, string actionLabel, Func<Task> handler, bool isError)
@@ -863,14 +1013,14 @@ namespace AntigravityStartpad.UI
             if (isError)
             {
                 NoticeBanner.Background = (Brush)FindResource("DangerSoftBrush");
-                NoticeBanner.BorderBrush = new SolidColorBrush(Color.FromRgb(0xF1, 0xCF, 0xD3));
-                NoticeText.Foreground = new SolidColorBrush(Color.FromRgb(0x9E, 0x35, 0x42));
+                NoticeBanner.BorderBrush = new SolidColorBrush(Color.FromArgb(0x55, 0xEA, 0x43, 0x35));
+                NoticeText.Foreground = new SolidColorBrush(Color.FromRgb(0xFC, 0xA5, 0xA5));
             }
             else
             {
                 NoticeBanner.Background = (Brush)FindResource("WarningSoftBrush");
-                NoticeBanner.BorderBrush = new SolidColorBrush(Color.FromRgb(0xF0, 0xDF, 0xBD));
-                NoticeText.Foreground = new SolidColorBrush(Color.FromRgb(0x81, 0x53, 0x14));
+                NoticeBanner.BorderBrush = new SolidColorBrush(Color.FromArgb(0x55, 0xFB, 0xBC, 0x04));
+                NoticeText.Foreground = new SolidColorBrush(Color.FromRgb(0xFD, 0xE6, 0x8A));
             }
             _noticeHandler = handler;
             if (!string.IsNullOrEmpty(actionLabel) && handler != null)
@@ -920,6 +1070,16 @@ namespace AntigravityStartpad.UI
 
         // --- UI Event Handlers ---
 
+        private void MinimizeButton_Click(object sender, RoutedEventArgs e)
+        {
+            WindowState = WindowState.Minimized;
+        }
+
+        private void CloseButton_Click(object sender, RoutedEventArgs e)
+        {
+            Close();
+        }
+
         private void NavTab_Checked(object sender, RoutedEventArgs e)
         {
             if (HomeView == null || SettingsView == null || AboutView == null) return;
@@ -928,8 +1088,21 @@ namespace AntigravityStartpad.UI
             AboutView.Visibility = TabAbout.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         }
 
+        private void ToggleLogsButton_Click(object sender, RoutedEventArgs e)
+        {
+            SetLogsExpanded(!_logsExpanded);
+        }
+
         private async void LaunchButton_Click(object sender, RoutedEventArgs e)
         {
+            bool running = _sessionState != null && (_sessionState.Phase == "running" || _sessionState.Running);
+            if (running)
+            {
+                AppendLog(new LogEntry { Level = "info", Message = "启动台已缩到托盘，会继续监测反重力退出", Timestamp = DateTime.Now });
+                HideToTray();
+                return;
+            }
+
             HideNotice();
             LaunchButton.IsEnabled = false;
             try
@@ -977,32 +1150,35 @@ namespace AntigravityStartpad.UI
             await RefreshProbeAsync();
         }
 
-        private void InjectProxyButton_Click(object sender, RoutedEventArgs e)
+        private void InjectProxyToggle_Click(object sender, RoutedEventArgs e)
         {
-            ToggleMode(true);
+            if (_suppressInputDirty) return;
+            ApplyModeChange(true, InjectProxyToggle.IsChecked == true);
         }
 
-        private void SkipRegionButton_Click(object sender, RoutedEventArgs e)
+        private void SkipRegionToggle_Click(object sender, RoutedEventArgs e)
         {
-            ToggleMode(false);
+            if (_suppressInputDirty) return;
+            ApplyModeChange(false, SkipRegionToggle.IsChecked == true);
         }
 
-        private void ToggleMode(bool isProxy)
+        private void ApplyModeChange(bool isProxy, bool newValue)
         {
             try
             {
                 _config.Update(c =>
                 {
-                    if (isProxy) c.injectProxy = !c.injectProxy;
-                    else c.skipRegion = !c.skipRegion;
+                    if (isProxy) c.injectProxy = newValue;
+                    else c.skipRegion = newValue;
                 });
-                RenderOptions();
+                RenderOptionsVisual();
                 RenderLaunchArgs(LaunchArgs.BuildPreview(_config.Data.injectProxy, _config.Data.proxyUrl, _config.Data.extraArgs));
                 UpdateSessionUi(_sessionState);
                 ScheduleRefresh();
             }
             catch (Exception ex)
             {
+                RenderOptionsVisual();
                 ShowNotice("开关状态未能保存：" + ex.Message, null, null, true);
             }
         }
@@ -1075,6 +1251,9 @@ namespace AntigravityStartpad.UI
         {
             LogBox.Document.Blocks.Clear();
             _logCount = 0;
+            LatestLogSummary.Text = "暂无运行记录";
+            LatestLogDot.Fill = (Brush)FindResource("NeutralPillFg");
+            UpdateLogToggleLabel();
         }
 
         private void NoticeCloseButton_Click(object sender, RoutedEventArgs e)
