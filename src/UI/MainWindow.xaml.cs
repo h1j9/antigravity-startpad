@@ -23,7 +23,7 @@ namespace AntigravityStartpad.UI
 {
     public partial class MainWindow : Window
     {
-        private const string AppVersion = "2.1.0";
+        private const string AppVersion = "2.1.1";
         private const double CollapsedWindowHeight = 432;
         private const double LogDrawerExpandDelta = 148;
 
@@ -689,9 +689,9 @@ namespace AntigravityStartpad.UI
             string status = data.Inspection.Status;
             if (!data.SkipRegion)
             {
-                if (status == "patched")
+                if (status == "patched" || status == "partial")
                 {
-                    SetBadge(PatchStatusPill, PatchStatusText, "已打补丁", "warning");
+                    SetBadge(PatchStatusPill, PatchStatusText, status == "partial" ? "部分补丁" : "已打补丁", "warning");
                     PatchDetailText.Text = "当前文件处于补丁状态，可点上方「恢复原版」还原";
                 }
                 else
@@ -707,6 +707,10 @@ namespace AntigravityStartpad.UI
                     case "patched":
                         SetBadge(PatchStatusPill, PatchStatusText, "已打补丁", "iris");
                         PatchDetailText.Text = data.Inspection.Restorable ? "原版备份可用，退出后自动恢复" : "启动时会核验 .agybak 备份";
+                        break;
+                    case "partial":
+                        SetBadge(PatchStatusPill, PatchStatusText, "部分补丁", "warning");
+                        PatchDetailText.Text = data.Inspection.Restorable ? "缺少第二道客户端门控，启动时自动补全" : "缺少第二道门控，启动时会核验 .agybak 备份";
                         break;
                     case "unpatched":
                         SetBadge(PatchStatusPill, PatchStatusText, "原版状态", "success");
@@ -899,9 +903,11 @@ namespace AntigravityStartpad.UI
                 LaunchButton.BorderBrush = new SolidColorBrush(Color.FromArgb(0x52, 0xFF, 0xFF, 0xFF));
             }
 
-            // Only show secondary Restore button when file is actually patched/unknown and client isn't running
+            // Only show secondary Restore button when file is actually patched/partial/unknown and client isn't running
             bool showRestore = !locked && _latestProbe != null &&
-                               (_latestProbe.Inspection.Status == "patched" || _latestProbe.Inspection.Status == "unknown");
+                               (_latestProbe.Inspection.Status == "patched" ||
+                                _latestProbe.Inspection.Status == "partial" ||
+                                _latestProbe.Inspection.Status == "unknown");
             RestoreButton.Visibility = showRestore ? Visibility.Visible : Visibility.Collapsed;
             RestoreButton.IsEnabled = showRestore;
         }

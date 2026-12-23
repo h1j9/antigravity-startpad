@@ -37,8 +37,12 @@ namespace AntigravityStartpad.Core
     public sealed class GateResolution
     {
         public string Status { get; set; }
+        public string AuthStatus { get; set; }
+        public string ClientStatus { get; set; }
         public long Offset { get; set; }
         public PatchGate Gate { get; set; }
+        public int ClientOldCount { get; set; }
+        public int ClientNewCount { get; set; }
         public byte[] Data { get; set; }
     }
 
@@ -74,6 +78,12 @@ namespace AntigravityStartpad.Core
     {
         public const int StreamChunkSize = 256 * 1024;
         private const int MaxSignatureLength = 20;
+        private const int ClientGateLen = 10;
+
+        // 2.35.1+ client-side gate: language_server checks protobuf field "ineligible".
+        // Equal-length rename to "inexigible" keeps PE offsets and size unchanged.
+        private static readonly byte[] ClientGateOld = new byte[] { 0x69, 0x6E, 0x65, 0x6C, 0x69, 0x67, 0x69, 0x62, 0x6C, 0x65 };
+        private static readonly byte[] ClientGateNew = new byte[] { 0x69, 0x6E, 0x65, 0x78, 0x69, 0x67, 0x69, 0x62, 0x6C, 0x65 };
 
         public static readonly PatchGate[] Gates = new PatchGate[]
         {
@@ -91,7 +101,12 @@ namespace AntigravityStartpad.Core
                 "hasValidAuth=true (arm64)",
                 new byte[] { 0x23, 0x00, 0x80, 0x52, 0x03, 0x20, 0x00, 0x39 },
                 MatchArm64Original,
-                MatchArm64Patched)
+                MatchArm64Patched),
+            new PatchGate(
+                "hasValidAuth=true (arm64, w4)",
+                new byte[] { 0x24, 0x00, 0x80, 0x52, 0x64, 0x20, 0x00, 0x39 },
+                MatchArm64W4Original,
+                MatchArm64W4Patched)
         };
 
         public string BackupDirectory { get; private set; }
@@ -132,7 +147,7 @@ namespace AntigravityStartpad.Core
         {
             if (i + 18 > len) return 0;
             if (d[i] == 0x80 && d[i + 1] == 0x78 && d[i + 2] == 0x08 && d[i + 3] == 0x00 && d[i + 4] == 0x74 &&
-                d[i + 6] == 0x48 && d[i + 7] == 0x8B && d[i + 9] == 0x24 &&
+                d[i + 6] == 0x48 && d[i + 7] == 0x8B && (d[i + 8] & 0xC7) == 0x84 && d[i + 9] == 0x24 &&
                 d[i + 14] == 0x48 && d[i + 15] == 0x89 && d[i + 17] == 0x60)
             {
                 return 18;
@@ -144,7 +159,7 @@ namespace AntigravityStartpad.Core
         {
             if (i + 18 > len) return 0;
             if (d[i] == 0xC6 && d[i + 1] == 0x40 && d[i + 2] == 0x08 && d[i + 3] == 0x01 && d[i + 4] == 0x90 && d[i + 5] == 0x90 &&
-                d[i + 6] == 0x48 && d[i + 7] == 0x8B && d[i + 9] == 0x24 &&
+                d[i + 6] == 0x48 && d[i + 7] == 0x8B && (d[i + 8] & 0xC7) == 0x84 && d[i + 9] == 0x24 &&
                 d[i + 14] == 0x48 && d[i + 15] == 0x89 && d[i + 17] == 0x60)
             {
                 return 18;
@@ -161,6 +176,21 @@ namespace AntigravityStartpad.Core
             }
             if (offset + 8 <= len &&
                 d[offset + 4] == 0x03 && d[offset + 5] == 0x10 && d[offset + 6] == 0x06 && d[offset + 7] == 0xA9)
+            {
+                return 8;
+            }
+            return 0;
+        }
+
+        private static int MatchArm64TokenCopyW4(byte[] d, int offset, int len)
+        {
+            if (offset + 12 <= len &&
+                d[offset + 8] == 0x64 && d[offset + 9] == 0x14 && d[offset + 10] == 0x06 && d[offset + 11] == 0xA9)
+            {
+                return 12;
+            }
+            if (offset + 8 <= len &&
+                d[offset + 4] == 0x64 && d[offset + 5] == 0x14 && d[offset + 6] == 0x06 && d[offset + 7] == 0xA9)
             {
                 return 8;
             }
@@ -191,6 +221,51 @@ namespace AntigravityStartpad.Core
             return 0;
         }
 
+        private static int MatchArm64W4Original(byte[] d, int i, int len)
+        {
+            if (i + 16 > len) return 0;
+            if (d[i] == 0x64 && d[i + 1] == 0x20 && d[i + 2] == 0x40 && d[i + 3] == 0x39 &&
+                (d[i + 4] & 0x1F) == 0x04 && d[i + 7] == 0x36)
+            {
+                int tail = MatchArm64TokenCopyW4(d, i + 8, len);
+                if (tail > 0) return 8 + tail;
+            }
+            return 0;
+        }
+
+        private static int MatchArm64W4Patched(byte[] d, int i, int len)
+        {
+            if (i + 16 > len) return 0;
+            if (d[i] == 0x24 && d[i + 1] == 0x00 && d[i + 2] == 0x80 && d[i + 3] == 0x52 &&
+                d[i + 4] == 0x64 && d[i + 5] == 0x20 && d[i + 6] == 0x00 && d[i + 7] == 0x39)
+            {
+                int tail = MatchArm64TokenCopyW4(d, i + 8, len);
+                if (tail > 0) return 8 + tail;
+            }
+            return 0;
+        }
+
+        private static bool MatchClientGateAt(byte[] d, int i, int len, out bool isOld)
+        {
+            isOld = false;
+            if (i + ClientGateLen > len || d[i] != 0x69 || d[i + 1] != 0x6E || d[i + 2] != 0x65)
+            {
+                return false;
+            }
+            byte b3 = d[i + 3];
+            if (b3 != 0x6C && b3 != 0x78)
+            {
+                return false;
+            }
+            if (d[i + 4] == 0x69 && d[i + 5] == 0x67 && d[i + 6] == 0x69 &&
+                d[i + 7] == 0x62 && d[i + 8] == 0x6C && d[i + 9] == 0x65)
+            {
+                isOld = (b3 == 0x6C);
+                return true;
+            }
+            return false;
+        }
+
         // Single-pass streaming scanner: scans 200+ MB binaries in 256 KB chunks with zero LOH allocations.
         public static GateResolution ResolveGate(Stream stream)
         {
@@ -200,6 +275,10 @@ namespace AntigravityStartpad.Core
             int[] originalCount = new int[gateCount];
             long[] nextPatchedPos = new long[gateCount];
             long[] nextOriginalPos = new long[gateCount];
+
+            int clientOldCount = 0;
+            int clientNewCount = 0;
+            long nextClientPos = 0;
 
             for (int g = 0; g < gateCount; g++)
             {
@@ -275,6 +354,23 @@ namespace AntigravityStartpad.Core
                     }
                 }
 
+                int ci = (int)Math.Max(0L, nextClientPos - baseOffset);
+                while (ci < scanLimit)
+                {
+                    bool isOld;
+                    if (MatchClientGateAt(buf, ci, totalValid, out isOld))
+                    {
+                        if (isOld) clientOldCount++;
+                        else clientNewCount++;
+                        nextClientPos = baseOffset + ci + ClientGateLen;
+                        ci += ClientGateLen;
+                    }
+                    else
+                    {
+                        ci++;
+                    }
+                }
+
                 if (isEof)
                 {
                     break;
@@ -289,11 +385,18 @@ namespace AntigravityStartpad.Core
                 carry = nextCarry;
             }
 
+            string authStatus = "unknown";
+            long authOffset = -1;
+            PatchGate authGate = null;
+
             for (int g = 0; g < gateCount; g++)
             {
                 if (firstPatched[g] >= 0)
                 {
-                    return new GateResolution { Status = "patched", Offset = firstPatched[g], Gate = Gates[g] };
+                    authStatus = "patched";
+                    authOffset = firstPatched[g];
+                    authGate = Gates[g];
+                    break;
                 }
                 if (originalCount[g] > 1)
                 {
@@ -301,11 +404,59 @@ namespace AntigravityStartpad.Core
                 }
                 if (originalCount[g] == 1)
                 {
-                    return new GateResolution { Status = "unpatched", Offset = firstOriginal[g], Gate = Gates[g] };
+                    authStatus = "unpatched";
+                    authOffset = firstOriginal[g];
+                    authGate = Gates[g];
+                    break;
                 }
             }
 
-            return new GateResolution { Status = "unknown", Offset = -1, Gate = null };
+            string clientStatus;
+            if (clientOldCount == 0 && clientNewCount == 0)
+            {
+                clientStatus = "not_applicable";
+            }
+            else if (clientOldCount == 0)
+            {
+                clientStatus = "patched";
+            }
+            else if (clientNewCount == 0)
+            {
+                clientStatus = "unpatched";
+            }
+            else
+            {
+                clientStatus = "partial";
+            }
+
+            string overallStatus;
+            if (authStatus == "unknown")
+            {
+                overallStatus = "unknown";
+            }
+            else if (authStatus == "patched" && (clientStatus == "patched" || clientStatus == "not_applicable"))
+            {
+                overallStatus = "patched";
+            }
+            else if (authStatus == "unpatched" && (clientStatus == "unpatched" || clientStatus == "not_applicable"))
+            {
+                overallStatus = "unpatched";
+            }
+            else
+            {
+                overallStatus = "partial";
+            }
+
+            return new GateResolution
+            {
+                Status = overallStatus,
+                AuthStatus = authStatus,
+                ClientStatus = clientStatus,
+                Offset = authOffset,
+                Gate = authGate,
+                ClientOldCount = clientOldCount,
+                ClientNewCount = clientNewCount
+            };
         }
 
         public static GateResolution ResolveGate(byte[] data)
@@ -334,18 +485,43 @@ namespace AntigravityStartpad.Core
                 resolved.Data = copy;
                 return resolved;
             }
-            if (resolved.Status != "unpatched")
+            if (resolved.Status == "unknown")
             {
                 throw new InvalidOperationException("没有匹配到受支持的补丁特征；可能是客户端版本已变化，未修改文件");
             }
 
             var output = new byte[data.Length];
             Buffer.BlockCopy(data, 0, output, 0, data.Length);
-            if (resolved.Offset < 0 || resolved.Offset + resolved.Gate.Fix.Length > output.Length)
+            if (resolved.AuthStatus == "unpatched")
             {
-                throw new InvalidOperationException("补丁写入位置越界，已停止");
+                if (resolved.Offset < 0 || resolved.Offset + resolved.Gate.Fix.Length > output.Length)
+                {
+                    throw new InvalidOperationException("补丁写入位置越界，已停止");
+                }
+                Buffer.BlockCopy(resolved.Gate.Fix, 0, output, (int)resolved.Offset, resolved.Gate.Fix.Length);
             }
-            Buffer.BlockCopy(resolved.Gate.Fix, 0, output, (int)resolved.Offset, resolved.Gate.Fix.Length);
+
+            if (resolved.ClientOldCount > 0)
+            {
+                int i = 0;
+                while (i <= output.Length - ClientGateLen)
+                {
+                    bool isOld;
+                    if (MatchClientGateAt(output, i, output.Length, out isOld))
+                    {
+                        if (isOld)
+                        {
+                            output[i + 3] = 0x78;
+                        }
+                        i += ClientGateLen;
+                    }
+                    else
+                    {
+                        i++;
+                    }
+                }
+            }
+
             resolved.Data = output;
             return resolved;
         }
@@ -379,30 +555,106 @@ namespace AntigravityStartpad.Core
             }
         }
 
-        // Computes the SHA-256 of backupFile as if fixBytes were applied at patchOffset, in streaming 256 KB chunks.
-        private static string ComputeExpectedPatchedHash(string backupFile, GateResolution unpatchedResolution)
+        // Streams sourceFile through both patch gates in 256 KB chunks, computing SHA-256 and optionally writing to dst.
+        private static string TransformAndHashStream(string sourceFile, Stream optionalDst, GateResolution unpatchedAuth, bool applyAuth, bool applyClientGate)
         {
-            long patchOffset = unpatchedResolution.Offset;
-            byte[] fix = unpatchedResolution.Gate.Fix;
             using (SHA256 sha = SHA256.Create())
-            using (var fs = new FileStream(backupFile, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.SequentialScan))
+            using (var src = new FileStream(sourceFile, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.SequentialScan))
             {
-                if (patchOffset < 0 || patchOffset + fix.Length > fs.Length)
+                if (applyAuth)
                 {
-                    throw new InvalidOperationException("补丁写入位置越界，已停止");
+                    if (unpatchedAuth == null || unpatchedAuth.Gate == null ||
+                        unpatchedAuth.Offset < 0 || unpatchedAuth.Offset + unpatchedAuth.Gate.Fix.Length > src.Length)
+                    {
+                        throw new InvalidOperationException("补丁写入位置越界，已停止");
+                    }
                 }
-                byte[] buf = new byte[StreamChunkSize];
+
+                byte[] buf = new byte[StreamChunkSize + ClientGateLen];
+                int carry = 0;
                 long filePos = 0;
-                int read;
-                while ((read = fs.Read(buf, 0, buf.Length)) > 0)
+                long nextClientPos = 0;
+
+                while (true)
                 {
-                    ApplyPatchSlice(buf, read, filePos, patchOffset, fix);
-                    sha.TransformBlock(buf, 0, read, null, 0);
-                    filePos += read;
+                    int totalValid = carry;
+                    bool isEof = false;
+                    while (totalValid < buf.Length)
+                    {
+                        int read = src.Read(buf, totalValid, buf.Length - totalValid);
+                        if (read <= 0)
+                        {
+                            isEof = true;
+                            break;
+                        }
+                        totalValid += read;
+                    }
+
+                    if (totalValid == 0)
+                    {
+                        break;
+                    }
+
+                    int processLimit = isEof ? totalValid : Math.Max(0, totalValid - ClientGateLen);
+
+                    if (applyClientGate && processLimit > 0)
+                    {
+                        int ci = (int)Math.Max(0L, nextClientPos - filePos);
+                        while (ci < processLimit)
+                        {
+                            bool isOld;
+                            if (MatchClientGateAt(buf, ci, totalValid, out isOld))
+                            {
+                                if (isOld)
+                                {
+                                    buf[ci + 3] = 0x78;
+                                }
+                                nextClientPos = filePos + ci + ClientGateLen;
+                                ci += ClientGateLen;
+                            }
+                            else
+                            {
+                                ci++;
+                            }
+                        }
+                    }
+
+                    if (applyAuth && processLimit > 0)
+                    {
+                        ApplyPatchSlice(buf, processLimit, filePos, unpatchedAuth.Offset, unpatchedAuth.Gate.Fix);
+                    }
+
+                    if (processLimit > 0)
+                    {
+                        if (optionalDst != null)
+                        {
+                            optionalDst.Write(buf, 0, processLimit);
+                        }
+                        sha.TransformBlock(buf, 0, processLimit, null, 0);
+                    }
+
+                    if (isEof)
+                    {
+                        break;
+                    }
+
+                    int nextCarry = totalValid - processLimit;
+                    if (nextCarry > 0)
+                    {
+                        Buffer.BlockCopy(buf, processLimit, buf, 0, nextCarry);
+                    }
+                    filePos += processLimit;
+                    carry = nextCarry;
                 }
+
                 sha.TransformFinalBlock(new byte[0], 0, 0);
                 return BytesToHex(sha.Hash);
             }
+        }
+
+        private static string ComputeExpectedHash(string backupFile, GateResolution unpatchedAuth, bool applyAuth, bool applyClientGate)
+        {
+            return TransformAndHashStream(backupFile, null, unpatchedAuth, applyAuth, applyClientGate);
         }
 
         private static void ApplyPatchSlice(byte[] buf, int count, long chunkStart, long patchOffset, byte[] fix)
@@ -499,33 +751,16 @@ namespace AntigravityStartpad.Core
             }
         }
 
-        // Streams sourceFile into destFile atomically while applying fix at patchOffset, returning the new SHA-256.
-        private static string AtomicPatchFile(string sourceFile, string destFile, long patchOffset, byte[] fix)
+        // Streams sourceFile into destFile atomically while applying the active patch gates, returning the new SHA-256.
+        private static string AtomicPatchFile(string sourceFile, string destFile, GateResolution unpatchedAuth)
         {
             string tempPath = CreateTempPath(destFile);
             try
             {
                 string writtenHash;
-                using (SHA256 sha = SHA256.Create())
-                using (var src = new FileStream(sourceFile, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.SequentialScan))
                 using (var dst = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536))
                 {
-                    if (patchOffset < 0 || patchOffset + fix.Length > src.Length)
-                    {
-                        throw new InvalidOperationException("补丁写入位置越界，已停止");
-                    }
-                    byte[] buf = new byte[StreamChunkSize];
-                    long filePos = 0;
-                    int read;
-                    while ((read = src.Read(buf, 0, buf.Length)) > 0)
-                    {
-                        ApplyPatchSlice(buf, read, filePos, patchOffset, fix);
-                        dst.Write(buf, 0, read);
-                        sha.TransformBlock(buf, 0, read, null, 0);
-                        filePos += read;
-                    }
-                    sha.TransformFinalBlock(new byte[0], 0, 0);
-                    writtenHash = BytesToHex(sha.Hash);
+                    writtenHash = TransformAndHashStream(sourceFile, dst, unpatchedAuth, true, true);
                     dst.Flush(true);
                 }
                 ReplaceAtomically(tempPath, destFile);
@@ -658,7 +893,32 @@ namespace AntigravityStartpad.Core
             return new BackupInfo { BackupFile = backupFile, OriginalHash = originalHash };
         }
 
-        private BackupInfo AdoptPatched(string targetPath, string currentHash)
+        private static bool MatchesBackupPatch(string backupFile, GateResolution backupGate, string currentHash, bool allowPartial, out string matchedExpectedHash)
+        {
+            matchedExpectedHash = ComputeExpectedHash(backupFile, backupGate, true, true);
+            if (string.Equals(currentHash, matchedExpectedHash, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+            if (allowPartial && backupGate.ClientOldCount > 0)
+            {
+                string authOnlyHash = ComputeExpectedHash(backupFile, backupGate, true, false);
+                if (string.Equals(currentHash, authOnlyHash, StringComparison.OrdinalIgnoreCase))
+                {
+                    matchedExpectedHash = authOnlyHash;
+                    return true;
+                }
+                string clientOnlyHash = ComputeExpectedHash(backupFile, backupGate, false, true);
+                if (string.Equals(currentHash, clientOnlyHash, StringComparison.OrdinalIgnoreCase))
+                {
+                    matchedExpectedHash = clientOnlyHash;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private BackupInfo AdoptExistingBackup(string targetPath, string currentHash, bool isPartial)
         {
             PatchSessionRecord existing = ValidSessionFor(targetPath);
             if (existing != null)
@@ -672,39 +932,46 @@ namespace AntigravityStartpad.Core
                 {
                     throw new InvalidOperationException("已有备份不是可识别的原版文件");
                 }
-                string expectedHash = ComputeExpectedPatchedHash(existing.backupFile, backupGate);
-                if (!string.Equals(currentHash, expectedHash, StringComparison.OrdinalIgnoreCase))
+                string matchedHash;
+                if (!MatchesBackupPatch(existing.backupFile, backupGate, currentHash, isPartial, out matchedHash))
                 {
                     throw new InvalidOperationException("当前补丁文件与备份不对应，可能客户端已更新；未强行覆盖");
                 }
-                SaveSession(new PatchSessionRecord
+                if (!isPartial)
                 {
-                    version = 1,
-                    targetPath = existing.targetPath,
-                    backupFile = existing.backupFile,
-                    originalHash = existing.originalHash,
-                    patchedHash = currentHash,
-                    phase = "patched"
-                });
-                return new BackupInfo { BackupFile = existing.backupFile, OriginalHash = existing.originalHash };
+                    SaveSession(new PatchSessionRecord
+                    {
+                        version = 1,
+                        targetPath = existing.targetPath,
+                        backupFile = existing.backupFile,
+                        originalHash = existing.originalHash,
+                        patchedHash = currentHash,
+                        phase = "patched"
+                    });
+                }
+                return new BackupInfo { BackupFile = existing.backupFile, OriginalHash = existing.originalHash, BackupGate = backupGate };
             }
 
             string legacy = targetPath + ".agybak";
             if (!File.Exists(legacy))
             {
-                throw new InvalidOperationException("检测到客户端已打补丁，但找不到可验证的原版备份；为避免无法恢复，已取消启动");
+                throw new InvalidOperationException(isPartial
+                    ? "检测到客户端已部分打补丁，但找不到可验证的原版备份；为避免无法恢复，已取消启动"
+                    : "检测到客户端已打补丁，但找不到可验证的原版备份；为避免无法恢复，已取消启动");
             }
             GateResolution legacyGate = ResolveGateFile(legacy);
             if (legacyGate.Status != "unpatched")
             {
                 throw new InvalidOperationException("现有 .agybak 不是可识别的原版文件，已取消启动");
             }
-            string expectedFromLegacy = ComputeExpectedPatchedHash(legacy, legacyGate);
-            if (!string.Equals(expectedFromLegacy, currentHash, StringComparison.OrdinalIgnoreCase))
+            string matchedLegacyHash;
+            if (!MatchesBackupPatch(legacy, legacyGate, currentHash, isPartial, out matchedLegacyHash))
             {
                 throw new InvalidOperationException("当前文件与 .agybak 备份不属于同一版本，已取消启动");
             }
-            return MakeBackupFromFile(targetPath, legacy, null);
+            BackupInfo adopted = MakeBackupFromFile(targetPath, legacy, null);
+            adopted.BackupGate = legacyGate;
+            return adopted;
         }
 
         public PatchOperationResult Apply(string targetPath)
@@ -727,11 +994,17 @@ namespace AntigravityStartpad.Core
             string currentHash = FileHash(targetPath);
             BackupInfo backupInfo;
             bool already = false;
+            bool upgradedPartial = false;
 
             if (state.Status == "patched")
             {
-                backupInfo = AdoptPatched(targetPath, currentHash);
+                backupInfo = AdoptExistingBackup(targetPath, currentHash, false);
                 already = true;
+            }
+            else if (state.Status == "partial")
+            {
+                backupInfo = AdoptExistingBackup(targetPath, currentHash, true);
+                upgradedPartial = true;
             }
             else
             {
@@ -740,11 +1013,12 @@ namespace AntigravityStartpad.Core
                     string.Equals(previous.originalHash, currentHash, StringComparison.OrdinalIgnoreCase) &&
                     string.Equals(FileHash(previous.backupFile), currentHash, StringComparison.OrdinalIgnoreCase))
                 {
-                    backupInfo = new BackupInfo { BackupFile = previous.backupFile, OriginalHash = currentHash };
+                    backupInfo = new BackupInfo { BackupFile = previous.backupFile, OriginalHash = currentHash, BackupGate = state };
                 }
                 else
                 {
                     backupInfo = MakeBackupFromFile(targetPath, targetPath, currentHash);
+                    backupInfo.BackupGate = state;
                 }
             }
 
@@ -760,11 +1034,12 @@ namespace AntigravityStartpad.Core
             SaveSession(session);
 
             string expectedHash = currentHash;
+            GateResolution sourceGate = backupInfo.BackupGate ?? state;
             if (!already)
             {
                 try
                 {
-                    expectedHash = AtomicPatchFile(backupInfo.BackupFile, targetPath, state.Offset, state.Gate.Fix);
+                    expectedHash = AtomicPatchFile(backupInfo.BackupFile, targetPath, sourceGate);
                     if (!string.Equals(FileHash(targetPath), expectedHash, StringComparison.OrdinalIgnoreCase) ||
                         GetStatus(targetPath) != "patched")
                     {
@@ -790,13 +1065,29 @@ namespace AntigravityStartpad.Core
             session.patchedHash = expectedHash;
             SaveSession(session);
 
+            string detail;
+            if (already)
+            {
+                detail = "补丁已存在，备份与文件版本复核通过";
+            }
+            else if (upgradedPartial)
+            {
+                detail = sourceGate.ClientOldCount > 0
+                    ? string.Format("已从原版备份补全双门补丁（{0} + ineligible->inexigible 共 {1} 处），写入并复核成功", sourceGate.Gate.Desc, sourceGate.ClientOldCount)
+                    : string.Format("已从原版备份补全补丁（{0}），写入并复核成功", sourceGate.Gate.Desc);
+            }
+            else
+            {
+                detail = sourceGate.ClientOldCount > 0
+                    ? string.Format("{0} + ineligible->inexigible（{1} 处），写入并复核成功", sourceGate.Gate.Desc, sourceGate.ClientOldCount)
+                    : string.Format("{0}，写入并复核成功", sourceGate.Gate.Desc);
+            }
+
             return new PatchOperationResult
             {
                 Ok = true,
                 Already = already,
-                Detail = already
-                    ? "补丁已存在，备份与文件版本复核通过"
-                    : string.Format("{0}，写入并复核成功", state.Gate.Desc),
+                Detail = detail,
                 Inspection = Inspect(targetPath)
             };
         }
@@ -810,10 +1101,13 @@ namespace AntigravityStartpad.Core
                 {
                     return new PatchOperationResult { Ok = true, Already = true, Detail = "当前已经是原版" };
                 }
-                if (!string.IsNullOrWhiteSpace(targetPath) && File.Exists(targetPath) && GetStatus(targetPath) == "patched")
+                string currentStatus = (!string.IsNullOrWhiteSpace(targetPath) && File.Exists(targetPath))
+                    ? GetStatus(targetPath)
+                    : "missing";
+                if (currentStatus == "patched" || currentStatus == "partial")
                 {
                     string currentPatchedHash = FileHash(targetPath);
-                    BackupInfo adopted = AdoptPatched(targetPath, currentPatchedHash);
+                    BackupInfo adopted = AdoptExistingBackup(targetPath, currentPatchedHash, currentStatus == "partial");
                     SaveSession(new PatchSessionRecord
                     {
                         version = 1,
@@ -821,7 +1115,7 @@ namespace AntigravityStartpad.Core
                         backupFile = adopted.BackupFile,
                         originalHash = adopted.OriginalHash,
                         patchedHash = currentPatchedHash,
-                        phase = "patched"
+                        phase = currentStatus
                     });
                     return Restore(targetPath);
                 }
@@ -833,7 +1127,8 @@ namespace AntigravityStartpad.Core
                 throw new InvalidOperationException("找不到待恢复的 language_server.exe");
             }
 
-            if (ResolveGateFile(targetPath).Status == "unpatched")
+            string targetStatus = ResolveGateFile(targetPath).Status;
+            if (targetStatus == "unpatched")
             {
                 ClearSession();
                 return new PatchOperationResult { Ok = true, Already = true, Detail = "当前已经是原版" };
@@ -849,15 +1144,16 @@ namespace AntigravityStartpad.Core
                 throw new InvalidOperationException("备份不是可识别的原版文件，已拒绝恢复");
             }
 
-            string expectedHash = ComputeExpectedPatchedHash(session.backupFile, backupGate);
+            string currentHash = FileHash(targetPath);
+            string expectedHash;
+            if (!MatchesBackupPatch(session.backupFile, backupGate, currentHash, targetStatus == "partial", out expectedHash))
+            {
+                throw new InvalidOperationException("当前文件已在补丁后被其他程序改变，可能客户端刚更新；已拒绝用旧备份覆盖");
+            }
             if (!string.IsNullOrEmpty(session.patchedHash) &&
                 !string.Equals(session.patchedHash, expectedHash, StringComparison.OrdinalIgnoreCase))
             {
                 throw new InvalidOperationException("补丁记录内部校验失败，已拒绝恢复");
-            }
-            if (!string.Equals(FileHash(targetPath), expectedHash, StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidOperationException("当前文件已在补丁后被其他程序改变，可能客户端刚更新；已拒绝用旧备份覆盖");
             }
 
             AtomicCopyFile(session.backupFile, targetPath);
@@ -890,6 +1186,7 @@ namespace AntigravityStartpad.Core
         {
             public string BackupFile;
             public string OriginalHash;
+            public GateResolution BackupGate;
         }
     }
 }

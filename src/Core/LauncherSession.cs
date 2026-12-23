@@ -453,7 +453,7 @@ namespace AntigravityStartpad.Core
                 if (_config.Data.autoRestore && _target != null)
                 {
                     PatchInspection inspection = await Task.Run(() => _patcher.Inspect(_target.LanguageServerPath)).ConfigureAwait(false);
-                    if (inspection.Status == "patched" || inspection.Restorable)
+                    if (inspection.Status == "patched" || inspection.Status == "partial" || inspection.Restorable)
                     {
                         SetPhase("restoring");
                         PatchOperationResult restored = await Task.Run(() => _patcher.Restore(_target.LanguageServerPath)).ConfigureAwait(false);
@@ -565,7 +565,7 @@ namespace AntigravityStartpad.Core
             if (target.Found && _config.Data.autoRestore)
             {
                 PatchInspection inspection = await Task.Run(() => _patcher.Inspect(target.LanguageServerPath)).ConfigureAwait(false);
-                if (inspection.Status == "patched" || inspection.Restorable)
+                if (inspection.Status == "patched" || inspection.Status == "partial" || inspection.Restorable)
                 {
                     PatchOperationResult restored = await Task.Run(() => _patcher.Restore(target.LanguageServerPath)).ConfigureAwait(false);
                     EmitLog("success", restored.Detail);

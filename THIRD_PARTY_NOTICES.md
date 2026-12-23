@@ -7,9 +7,9 @@
 ## 1. FTZ-OPUS / antigravity-macos-patcher
 
 - **项目地址**：https://github.com/FTZ-OPUS/antigravity-macos-patcher
-- **上游来源**：https://github.com/AvenCores/open-antigravity-patcher （GPL-3.0）
+- **上游来源**：https://github.com/AvenCores/open-antigravity-patcher （及社区维护分支 trustybird/AvenCores-open-antigravity-patcher，GPL-3.0）
 - **许可协议**：GNU General Public License v3.0
-- **参考与使用部分**：Antigravity 桌面版 `language_server` 的 x64 / arm64 地区适配补丁特征、备份与原版恢复核心思路。
+- **参考与使用部分**：Antigravity 桌面版 `language_server` 的 x64 / arm64 地区适配补丁特征（`hasValidAuth=true` 与 `ineligible -> inexigible` 双门控）、备份与原版恢复核心思路。
 - **本项目演进**：从 Node.js 进一步以 C# (.NET Framework 4.8) 重写，并实现 256 KB 分块流式特征扫描、独立备份目录、SHA-256 双重版本校验、事务式会话记录、异常崩溃恢复与防第三方修改误覆盖。
 
 ---

@@ -24,6 +24,8 @@ namespace AntigravityStartpad.Tests
 
         private static readonly byte[] OLD_REAL = FromHex("4885db7544" + "80780800743e" + "488b542478" + "48895060" + "488b942480000000" + "48895068" + "833dcaccc909007507" + "488b742470");
         private static readonly byte[] NEW_REAL = FromHex("756a488b5c24384885db7407488b442440eb52488b442440" + "807808007447" + "488b94249000000048895060488b94249800000048895068833d6b46250b00750a" + "488bb42488000000eb18488b5058");
+        private static readonly byte[] X64_242_REAL = FromHex("807808007447488b94248800000048895060");
+        private static readonly byte[] ARM64_W4_242_REAL = FromHex("64204039a4010036e49749a9641406a9");
         private static readonly byte[] MODE_LS_BYTES = FromHex("00755c246080780800744a488b54247848895060488b9424800000004889506805");
 
         public static int Main(string[] args)
@@ -329,6 +331,164 @@ namespace AntigravityStartpad.Tests
                     var patcher = new Patcher(data);
                     patcher.Apply(target);
                     AssertEqual("patched", Patcher.GetStatus(target));
+
+                    patcher.Restore(target);
+                    AssertEqual("unpatched", Patcher.GetStatus(target));
+                    AssertEqual(Patcher.Sha256(big), Patcher.FileHash(target));
+                }
+                finally { CleanDir(root); }
+            });
+
+            Test("Patcher: Antigravity 2.42.0 x64 (disp32 0x88) 与 arm64 (w4) 特征识别及 ModRM 约束", delegate
+            {
+                GateResolution x64Res = Patcher.ResolveGate(X64_242_REAL);
+                AssertEqual("unpatched", x64Res.Status);
+                AssertTrue(x64Res.Gate.Desc.Contains("wide stack offset"), "2.42.0 x64 gate");
+                byte[] x64Patched = Patcher.ApplyGate(X64_242_REAL).Data;
+                AssertEqual(X64_242_REAL.Length, x64Patched.Length);
+                AssertEqual("patched", Patcher.ResolveGate(x64Patched).Status);
+
+                byte[] badModRm = (byte[])X64_242_REAL.Clone();
+                badModRm[8] = 0x81;
+                AssertEqual("unknown", Patcher.ResolveGate(badModRm).Status);
+
+                GateResolution armW4Res = Patcher.ResolveGate(ARM64_W4_242_REAL);
+                AssertEqual("unpatched", armW4Res.Status);
+                AssertEqual("hasValidAuth=true (arm64, w4)", armW4Res.Gate.Desc);
+                byte[] armW4Patched = Patcher.ApplyGate(ARM64_W4_242_REAL).Data;
+                AssertEqual(ARM64_W4_242_REAL.Length, armW4Patched.Length);
+                AssertEqual("patched", Patcher.ResolveGate(armW4Patched).Status);
+                AssertEqual("hasValidAuth=true (arm64, w4)", Patcher.ResolveGate(armW4Patched).Gate.Desc);
+            });
+
+            Test("Patcher: ineligible -> inexigible 双门联动补丁与完整恢复", delegate
+            {
+                byte[] clientChunk = Encoding.ASCII.GetBytes("\0ineligible\0foo_ineligible_bar\0");
+                byte[] combined = Concat(PREFIX, X64_242_REAL, clientChunk, SUFFIX);
+
+                GateResolution res = Patcher.ResolveGate(combined);
+                AssertEqual("unpatched", res.Status);
+                AssertEqual("unpatched", res.AuthStatus);
+                AssertEqual("unpatched", res.ClientStatus);
+                AssertEqual(2, res.ClientOldCount);
+                AssertEqual(0, res.ClientNewCount);
+
+                string root = TempDir("dual-");
+                string target = Path.Combine(root, "language_server.exe");
+                string data = Path.Combine(root, "userdata");
+                try
+                {
+                    File.WriteAllBytes(target, combined);
+                    var patcher = new Patcher(data);
+
+                    PatchOperationResult first = patcher.Apply(target);
+                    AssertEqual(false, first.Already);
+                    AssertTrue(first.Detail.Contains("ineligible->inexigible"), "reports client gate count");
+                    GateResolution after = Patcher.ResolveGateFile(target);
+                    AssertEqual("patched", after.Status);
+                    AssertEqual("patched", after.AuthStatus);
+                    AssertEqual("patched", after.ClientStatus);
+                    AssertEqual(0, after.ClientOldCount);
+                    AssertEqual(2, after.ClientNewCount);
+                    AssertEqual(combined.Length, File.ReadAllBytes(target).Length);
+
+                    PatchOperationResult second = patcher.Apply(target);
+                    AssertEqual(true, second.Already);
+
+                    patcher.Restore(target);
+                    AssertBytesEqual(combined, File.ReadAllBytes(target));
+                    AssertEqual("unpatched", Patcher.GetStatus(target));
+                }
+                finally { CleanDir(root); }
+            });
+
+            Test("Patcher: 部分补丁状态 (仅第一道门) 可安全接管补全并还原，无备份时拒绝", delegate
+            {
+                byte[] clientChunk = Encoding.ASCII.GetBytes("\0ineligible\0ineligible\0");
+                byte[] pristine = Concat(PREFIX, X64_242_REAL, clientChunk, SUFFIX);
+                byte[] authOnly = Concat(PREFIX, FromHex("c64008019090" + "488b94248800000048895060"), clientChunk, SUFFIX);
+
+                string root = TempDir("partial-");
+                string target = Path.Combine(root, "language_server.exe");
+                string data = Path.Combine(root, "userdata");
+                try
+                {
+                    // Case 1: no backup at all -> refuses
+                    File.WriteAllBytes(target, authOnly);
+                    AssertEqual("partial", Patcher.GetStatus(target));
+                    var patcher = new Patcher(data);
+                    AssertThrows(() => patcher.Apply(target), "找不到可验证的原版备份");
+
+                    // Case 2: legacy v2.1.0 session (backup = pristine, target = authOnly, patchedHash = authOnlyHash) -> upgrades & restores
+                    File.WriteAllBytes(target, pristine);
+                    string backupPath = Path.Combine(data, "patch-backups", "legacy-backup.bin");
+                    Directory.CreateDirectory(Path.GetDirectoryName(backupPath));
+                    File.WriteAllBytes(backupPath, pristine);
+                    File.WriteAllBytes(target, authOnly);
+                    patcher.SaveSession(new PatchSessionRecord
+                    {
+                        version = 1,
+                        targetPath = Path.GetFullPath(target),
+                        backupFile = backupPath,
+                        originalHash = Patcher.Sha256(pristine),
+                        patchedHash = Patcher.Sha256(authOnly),
+                        phase = "patched"
+                    });
+
+                    PatchOperationResult upgraded = patcher.Apply(target);
+                    AssertEqual(false, upgraded.Already);
+                    AssertEqual("patched", Patcher.GetStatus(target));
+                    AssertTrue(File.ReadAllBytes(target).Length == pristine.Length, "same length after upgrade");
+
+                    patcher.Restore(target);
+                    AssertBytesEqual(pristine, File.ReadAllBytes(target));
+
+                    // Case 3: direct Restore from partial v2.1.0 state without Apply first
+                    File.WriteAllBytes(target, authOnly);
+                    patcher.SaveSession(new PatchSessionRecord
+                    {
+                        version = 1,
+                        targetPath = Path.GetFullPath(target),
+                        backupFile = backupPath,
+                        originalHash = Patcher.Sha256(pristine),
+                        patchedHash = Patcher.Sha256(authOnly),
+                        phase = "patched"
+                    });
+                    patcher.Restore(target);
+                    AssertBytesEqual(pristine, File.ReadAllBytes(target));
+                }
+                finally { CleanDir(root); }
+            });
+
+            Test("Patcher: 跨 256KB 分块边界的 ineligible 字面量也能全部替换并恢复", delegate
+            {
+                string root = TempDir("client-boundary-");
+                string target = Path.Combine(root, "language_server.exe");
+                string data = Path.Combine(root, "userdata");
+                try
+                {
+                    byte[] needle = Encoding.ASCII.GetBytes("ineligible");
+                    byte[] big = new byte[Patcher.StreamChunkSize * 2 + 200];
+                    for (int i = 0; i < big.Length; i++) big[i] = 0x90;
+
+                    Buffer.BlockCopy(X64_242_REAL, 0, big, Patcher.StreamChunkSize - 6, X64_242_REAL.Length);
+                    // Put "ineligible" straddling the second 256KB boundary and near chunk edges
+                    int b2 = Patcher.StreamChunkSize * 2;
+                    Buffer.BlockCopy(needle, 0, big, b2 - 3, needle.Length);
+                    Buffer.BlockCopy(needle, 0, big, b2 - 20, needle.Length);
+                    Buffer.BlockCopy(needle, 0, big, big.Length - needle.Length, needle.Length);
+
+                    File.WriteAllBytes(target, big);
+                    GateResolution before = Patcher.ResolveGateFile(target);
+                    AssertEqual("unpatched", before.Status);
+                    AssertEqual(3, before.ClientOldCount);
+
+                    var patcher = new Patcher(data);
+                    patcher.Apply(target);
+                    GateResolution after = Patcher.ResolveGateFile(target);
+                    AssertEqual("patched", after.Status);
+                    AssertEqual(0, after.ClientOldCount);
+                    AssertEqual(3, after.ClientNewCount);
 
                     patcher.Restore(target);
                     AssertEqual("unpatched", Patcher.GetStatus(target));
